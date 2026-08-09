@@ -1,0 +1,1059 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { CartItem, Category, PosOrder, PublicQrTablePayload, TableStatus } from '../types';
+import {
+  IconBell,
+  IconCheck,
+  IconClock,
+  IconHome,
+  IconKitchen,
+  IconMinus,
+  IconPlus,
+  IconSearch,
+  IconShoppingCart,
+  IconTable,
+  IconUser,
+  IconUsers,
+  IconWarning,
+  IconX,
+} from '../components/Icons';
+import { formatCurrency } from '../currency';
+import { useNavigation } from '../navigation';
+import { Badge, Button, Card, Modal, Select } from '../components/ui';
+import type { MobileTab } from '../types';
+import { createPublicQrAlert, createPublicQrOrder, fetchPublicQrTable } from '../operations-api';
+import { useWaiter } from '../waiter';
+import { useAuth } from '../auth';
+
+function readQrParams() {
+  if (typeof window === 'undefined') {
+    return { mode: 'menu', tableId: '', tableNumber: '', entry: '' };
+  }
+
+  const hash = window.location.hash;
+  const [, query = ''] = hash.split('?');
+  const params = new URLSearchParams(query);
+
+  return {
+    mode: params.get('mode') ?? 'menu',
+    tableId: params.get('tableId') ?? '',
+    tableNumber: params.get('tableNumber') ?? '',
+    entry: params.get('entry') ?? '',
+  };
+}
+
+function PhoneFrame({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex-1 flex items-center justify-center p-6 overflow-auto" style={{ background: 'var(--bg-base)' }}>
+      <div className="flex flex-col items-center gap-3">
+        <p className="text-[11px] font-semibold uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>
+          App de mesero móvil
+        </p>
+        <div
+          className="relative overflow-hidden"
+          style={{
+            width: 375,
+            height: 780,
+            borderRadius: 44,
+            border: '10px solid var(--bg-sidebar)',
+            boxShadow: 'var(--shadow-xl), 0 0 0 2px var(--border)',
+            background: 'var(--bg-base)',
+            flexShrink: 0,
+          }}
+        >
+          <div className="absolute top-0 left-1/2 -translate-x-1/2 z-20 w-28 h-7 rounded-b-[20px]" style={{ background: 'var(--bg-sidebar)' }} />
+          <div className="flex justify-between items-center px-6 pt-2 pb-1 text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+            <span>9:41</span>
+            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>▐▐▐ ◈ ⬛</span>
+          </div>
+          <div className="h-full overflow-hidden flex flex-col" style={{ paddingBottom: 80 }}>
+            {children}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PublicQrScreen() {
+  const [payload, setPayload] = useState<PublicQrTablePayload | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [message, setMessage] = useState('Cargando experiencia QR de la mesa...');
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [tab, setTab] = useState<'menu' | 'account'>('menu');
+  const qrParams = useMemo(readQrParams, []);
+
+  const loadPayload = async () => {
+    if (!qrParams.tableId) {
+      setMessage('El código QR no tiene una mesa asociada válida.');
+      setIsLoading(false);
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const response = await fetchPublicQrTable(qrParams.tableId);
+      setPayload(response);
+      setTab(qrParams.mode === 'account' ? 'account' : 'menu');
+      setMessage(response.settings.welcomeMessage);
+    } catch (error) {
+      setPayload(null);
+      setMessage(error instanceof Error ? error.message : 'No se pudo cargar la experiencia QR de la mesa.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadPayload();
+  }, [qrParams.tableId]);
+
+  const addToCart = (menuItemId: string) => {
+    if (!payload) {
+      return;
+    }
+
+    const item = payload.menu.find((entry) => entry.id === menuItemId);
+    if (!item) {
+      return;
+    }
+
+    setCart((prev) => {
+      const existing = prev.find((entry) => entry.item.id === menuItemId);
+      if (existing) {
+        return prev.map((entry) => entry.item.id === menuItemId ? { ...entry, quantity: entry.quantity + 1 } : entry);
+      }
+      return [...prev, { item, quantity: 1 }];
+    });
+  };
+
+  const updateCartQuantity = (menuItemId: string, delta: number) => {
+    setCart((prev) => prev
+      .map((entry) => entry.item.id === menuItemId ? { ...entry, quantity: Math.max(0, entry.quantity + delta) } : entry)
+      .filter((entry) => entry.quantity > 0));
+  };
+
+  const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
+  const cartTotal = cart.reduce((sum, entry) => sum + (entry.item.price * entry.quantity), 0);
+  const currentAccount = payload?.activeOrder ?? payload?.accounts[0] ?? null;
+
+  const handleAlert = async (type: 'waiter' | 'account') => {
+    if (!payload) {
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const response = await createPublicQrAlert(payload.table.id, type);
+      setMessage(response.message);
+      await loadPayload();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'No se pudo enviar la solicitud desde el QR.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSendOrder = async () => {
+    if (!payload) {
+      return;
+    }
+
+    if (cart.length === 0) {
+      setMessage('Agrega al menos un producto antes de enviar el pedido.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const response = await createPublicQrOrder(payload.table.id, cart.map((entry) => ({ menuItemId: entry.item.id, quantity: entry.quantity })));
+      setCart([]);
+      setMessage(response.message);
+      await loadPayload();
+      setTab('account');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'No se pudo enviar el pedido desde el QR.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <PhoneFrame>
+      <div className="flex h-full flex-col overflow-hidden">
+        <div className="border-b px-4 pt-4 pb-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--accent)' }}>QR y autoservicio</p>
+              <h1 className="mt-1 text-[18px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>
+                {payload?.settings.welcomeTitle ?? 'Bienvenido'}
+              </h1>
+              <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                {payload?.restaurantName ?? 'Cargando restaurante'} · {payload?.table.name ?? `Mesa ${qrParams.tableNumber || '--'}`}
+              </p>
+            </div>
+            <Badge variant="accent">Mesa {(payload?.table.number?.toString().padStart(2, '0') ?? qrParams.tableNumber) || '--'}</Badge>
+          </div>
+          <div className="mt-3 rounded-[12px] border px-3 py-2" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+            <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{message}</p>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <Button variant={tab === 'menu' ? 'primary' : 'secondary'} size="sm" onClick={() => setTab('menu')}>Menú del día</Button>
+            <Button variant={tab === 'account' ? 'primary' : 'secondary'} size="sm" onClick={() => setTab('account')}>Revisar cuenta</Button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {isLoading && (
+            <Card>
+              <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>Cargando menú, cuenta y configuración QR de la mesa...</p>
+            </Card>
+          )}
+
+          {!isLoading && !payload && (
+            <Card>
+              <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>No fue posible abrir esta mesa desde el QR.</p>
+            </Card>
+          )}
+
+          {!isLoading && payload && tab === 'menu' && (
+            <div className="space-y-3">
+              {payload.menu.map((item) => {
+                const inCart = cart.find((entry) => entry.item.id === item.id);
+                return (
+                  <div key={item.id} className="flex gap-3 rounded-[12px] border p-3" style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}>
+                    <div className="h-14 w-14 flex-shrink-0 overflow-hidden rounded-[8px]">
+                      <img src={item.image} alt={item.name} className="h-full w-full object-cover" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13px] font-semibold leading-snug" style={{ color: 'var(--text-primary)' }}>{item.name}</p>
+                      <p className="mt-0.5 text-[11px] line-clamp-2" style={{ color: 'var(--text-muted)' }}>{item.description}</p>
+                      <p className="mt-1 text-[13px] font-bold" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>{formatCurrency(item.price)}</p>
+                    </div>
+                    <div className="flex flex-shrink-0 items-end">
+                      {payload.settings.allowSelfOrder ? (
+                        inCart ? (
+                          <div className="flex items-center gap-1">
+                            <button onClick={() => updateCartQuantity(item.id, -1)} className="flex h-6 w-6 items-center justify-center rounded-md border" style={{ borderColor: 'var(--border)' }}>
+                              <IconMinus size={10} />
+                            </button>
+                            <span className="w-4 text-center text-[12px] font-bold" style={{ fontFamily: 'var(--font-mono)' }}>{inCart.quantity}</span>
+                            <button onClick={() => addToCart(item.id)} className="flex h-6 w-6 items-center justify-center rounded-md" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                              <IconPlus size={10} />
+                            </button>
+                          </div>
+                        ) : (
+                          <button onClick={() => addToCart(item.id)} className="flex h-7 w-7 items-center justify-center rounded-lg" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                            <IconPlus size={13} />
+                          </button>
+                        )
+                      ) : (
+                        <Badge variant="muted">Solo consulta</Badge>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {!isLoading && payload && tab === 'account' && (
+            <div className="space-y-4">
+              <Card>
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-[12px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Cuenta activa</p>
+                      <p className="mt-1 text-[16px] font-semibold" style={{ color: 'var(--text-primary)' }}>{currentAccount ? `Pedido #${currentAccount.number}` : 'Sin cuenta abierta'}</p>
+                    </div>
+                    {currentAccount && <Badge variant={currentAccount.billingStatus === 'payable' ? 'warning' : 'info'}>{currentAccount.billingStatus === 'payable' ? 'Por cobrar' : 'En curso'}</Badge>}
+                  </div>
+                  {currentAccount ? (
+                    <>
+                      <div className="space-y-2">
+                        {currentAccount.items.map((item) => (
+                          <div key={item.id} className="flex items-center justify-between gap-3 rounded-[10px] px-3 py-2" style={{ background: 'var(--bg-card)' }}>
+                            <div>
+                              <p className="text-[12px] font-medium" style={{ color: 'var(--text-primary)' }}>{item.productName}</p>
+                              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{item.quantity} x {formatCurrency(item.unitPrice)}</p>
+                            </div>
+                            <span className="text-[12px] font-semibold" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>{formatCurrency(item.subtotal)}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="rounded-[12px] border px-3 py-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                        <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}><span>Subtotal</span><span>{formatCurrency(currentAccount.subtotal)}</span></div>
+                        <div className="mt-2 flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}><span>IVA</span><span>{formatCurrency(currentAccount.vat)}</span></div>
+                        <div className="mt-2 flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}><span>Servicio</span><span>{formatCurrency(currentAccount.serving)}</span></div>
+                        <div className="mt-3 flex items-center justify-between text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}><span>Total actual</span><span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>{formatCurrency(currentAccount.total)}</span></div>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>Todavía no hay consumo registrado para esta mesa.</p>
+                  )}
+                </div>
+              </Card>
+
+              <div className="grid gap-2">
+                <Button variant="secondary" disabled={isSubmitting || !payload.settings.allowCallWaiter} onClick={() => { void handleAlert('waiter'); }}>Llamar / pedir atención</Button>
+                <Button variant="primary" disabled={isSubmitting || !payload.settings.allowViewAccount} onClick={() => { void handleAlert('account'); }}>Solicitar cuenta o cobro</Button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {!isLoading && payload && payload.settings.allowSelfOrder && cartCount > 0 && tab === 'menu' && (
+          <div className="border-t px-4 py-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+            <div className="mb-2 flex items-center justify-between text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+              <span>{cartCount} productos en tu pedido</span>
+              <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>{formatCurrency(cartTotal)}</span>
+            </div>
+            <Button variant="primary" fullWidth loading={isSubmitting} onClick={() => { void handleSendOrder(); }}>
+              Enviar pedido a cocina y caja
+            </Button>
+          </div>
+        )}
+      </div>
+    </PhoneFrame>
+  );
+}
+
+function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dispatch<React.SetStateAction<CartItem[]>> }) {
+  const { tables, categories, menuItems, backendMessage, isSyncing, submitCartToTable } = useWaiter();
+  const [category, setCategory] = useState<Category>(categories[0]?.id ?? '');
+  const [search, setSearch] = useState('');
+  const [cartOpen, setCartOpen] = useState(false);
+  const [selectedTableId, setSelectedTableId] = useState('');
+  const [submitMessage, setSubmitMessage] = useState('');
+  const qrParams = useMemo(readQrParams, []);
+  const qrEntryActive = qrParams.entry === 'qr';
+
+  useEffect(() => {
+    if (!categories.some((item) => item.id === category)) {
+      setCategory(categories[0]?.id ?? '');
+    }
+  }, [categories, category]);
+
+  const items = useMemo(() =>
+    menuItems.filter((item) =>
+      item.category === category
+      && (search === '' || item.name.toLowerCase().includes(search.toLowerCase()))
+    ), [category, menuItems, search]);
+
+  const addToCart = (id: string) => {
+    const item = menuItems.find((menuItem) => menuItem.id === id);
+    if (!item) {
+      return;
+    }
+
+    setCart((prev) => {
+      const existing = prev.find((entry) => entry.item.id === id);
+      if (existing) {
+        return prev.map((entry) => entry.item.id === id ? { ...entry, quantity: entry.quantity + 1 } : entry);
+      }
+      return [...prev, { item, quantity: 1 }];
+    });
+  };
+
+  const total = cart.reduce((sum, entry) => sum + entry.item.price * entry.quantity, 0);
+  const count = cart.reduce((sum, entry) => sum + entry.quantity, 0);
+  const availableTables = tables.filter((table) => table.status === 'available' || table.status === 'occupied' || table.status === 'reserved');
+
+  useEffect(() => {
+    if (!availableTables.some((table) => table.id === selectedTableId)) {
+      const preferredTable = availableTables.find((table) => table.id === qrParams.tableId);
+      setSelectedTableId(preferredTable?.id ?? availableTables[0]?.id ?? '');
+    }
+  }, [availableTables, qrParams.tableId, selectedTableId]);
+
+  const submitOrder = async () => {
+    if (!selectedTableId) {
+      setSubmitMessage('Selecciona una mesa para enviar el pedido.');
+      return;
+    }
+
+    const result = await submitCartToTable(selectedTableId, cart.map((line) => ({
+      menuItemId: line.item.id,
+      quantity: line.quantity,
+    })), { sendToKitchen: true });
+
+    setSubmitMessage(result.message);
+    if (!result.ok) {
+      return;
+    }
+
+    setCart([]);
+    setCartOpen(false);
+  };
+
+  return (
+    <div className="flex flex-col h-full relative">
+      <div className="flex-shrink-0 px-4 pt-2 pb-3 border-b" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+        <h1 className="text-[18px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>Menú</h1>
+        {qrEntryActive && (
+          <div className="mt-2 rounded-[12px] border px-3 py-2" style={{ borderColor: 'var(--accent)', background: 'var(--accent-subtle)' }}>
+            <p className="text-[11px] font-semibold" style={{ color: 'var(--accent)' }}>
+              Acceso por QR {qrParams.tableNumber ? `· Mesa ${qrParams.tableNumber.padStart(2, '0')}` : '· Servicio general'}
+            </p>
+            <p className="text-[10px] mt-1 leading-snug" style={{ color: 'var(--text-secondary)' }}>
+              {qrParams.mode === 'account'
+                ? 'Este acceso está orientado a revisar la cuenta y solicitar apoyo del personal.'
+                : qrParams.mode === 'waiter'
+                  ? 'Este acceso está orientado a pedir atención rápida y enviar consumo a la mesa seleccionada.'
+                  : 'Explora el menú y arma un pedido ligado al contexto QR de esta mesa.'}
+            </p>
+          </div>
+        )}
+        {(backendMessage || submitMessage) && (
+          <div className="mt-2 rounded-[12px] border px-3 py-2" style={{ borderColor: 'var(--warning)', background: 'var(--warning-bg)' }}>
+            <p className="text-[11px] font-semibold" style={{ color: 'var(--warning)' }}>Sincronización operativa</p>
+            <p className="text-[10px] mt-1 leading-snug" style={{ color: 'var(--warning)' }}>{backendMessage ?? submitMessage}</p>
+          </div>
+        )}
+        <div className="relative mt-2">
+          <span className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }}><IconSearch size={13} /></span>
+          <input
+            className="w-full rounded-[10px] border py-1.5 pl-8 pr-3 text-[13px] outline-none"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            placeholder="Buscar..."
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+        <div className="flex gap-2 mt-2 overflow-x-auto pb-1">
+          {categories.map((cat) => (
+            <button
+              key={cat.id}
+              onClick={() => setCategory(cat.id as Category)}
+              className="flex-shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all"
+              style={{
+                background: category === cat.id ? 'var(--accent)' : 'transparent',
+                color: category === cat.id ? 'var(--accent-fg)' : 'var(--text-muted)',
+                borderColor: category === cat.id ? 'transparent' : 'var(--border)',
+              }}
+            >
+              <span style={{ fontSize: 12 }}>{cat.emoji}</span>
+              {cat.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
+        {items.map((item) => {
+          const inCart = cart.find((entry) => entry.item.id === item.id);
+          return (
+            <div key={item.id} className="flex gap-3 rounded-[12px] border p-3" style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}>
+              <div className="flex-shrink-0 w-14 h-14 rounded-[8px] overflow-hidden">
+                <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-[13px] font-semibold leading-snug" style={{ color: 'var(--text-primary)' }}>{item.name}</p>
+                <p className="text-[11px] mt-0.5 line-clamp-1" style={{ color: 'var(--text-muted)' }}>{item.description}</p>
+                <p className="text-[13px] font-bold mt-1" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>{formatCurrency(item.price)}</p>
+              </div>
+              <div className="flex-shrink-0 flex items-end">
+                {inCart ? (
+                  <div className="flex items-center gap-1">
+                    <button onClick={() => setCart((prev) => prev.map((entry) => entry.item.id === item.id ? { ...entry, quantity: Math.max(0, entry.quantity - 1) } : entry).filter((entry) => entry.quantity > 0))}
+                      className="w-6 h-6 rounded-md border flex items-center justify-center" style={{ borderColor: 'var(--border)' }}>
+                      <IconMinus size={10} />
+                    </button>
+                    <span className="text-[12px] font-bold w-4 text-center" style={{ fontFamily: 'var(--font-mono)' }}>{inCart.quantity}</span>
+                    <button onClick={() => addToCart(item.id)} className="w-6 h-6 rounded-md flex items-center justify-center" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                      <IconPlus size={10} />
+                    </button>
+                  </div>
+                ) : (
+                  <button onClick={() => addToCart(item.id)} className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                    <IconPlus size={13} />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {count > 0 && (
+        <button
+          onClick={() => setCartOpen(true)}
+          className="absolute bottom-3 left-3 right-3 flex items-center justify-between px-4 py-3 rounded-[14px] text-[14px] font-bold"
+          style={{ background: 'var(--accent)', color: 'var(--accent-fg)', boxShadow: 'var(--shadow-lg)' }}
+        >
+          <span className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold" style={{ background: 'rgba(0,0,0,0.2)' }}>{count}</span>
+          <span>Ver pedido</span>
+          <span style={{ fontFamily: 'var(--font-mono)' }}>{formatCurrency(total)}</span>
+        </button>
+      )}
+
+      {cartOpen && (
+        <div className="absolute inset-0 z-20 flex flex-col" style={{ background: 'var(--bg-overlay)' }} onClick={() => setCartOpen(false)}>
+          <div className="flex-1" />
+          <div className="rounded-t-[24px] border-t" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }} onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
+              <h2 className="font-bold text-[16px]" style={{ fontFamily: 'var(--font-display)' }}>Tu pedido</h2>
+              <button onClick={() => setCartOpen(false)} className="w-7 h-7 rounded-full flex items-center justify-center" style={{ background: 'var(--bg-card)' }}>
+                <IconX size={14} />
+              </button>
+            </div>
+            <div className="max-h-60 overflow-y-auto px-4 py-3 space-y-3">
+              {cart.map(({ item, quantity }) => (
+                <div key={item.id} className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-[8px] overflow-hidden flex-shrink-0">
+                    <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
+                  </div>
+                  <div className="flex-1">
+                    <p className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>{item.name}</p>
+                    <p className="text-[11px]" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>{formatCurrency(item.price)}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button onClick={() => setCart((prev) => prev.map((entry) => entry.item.id === item.id ? { ...entry, quantity: Math.max(0, entry.quantity - 1) } : entry).filter((entry) => entry.quantity > 0))}
+                      className="w-6 h-6 rounded-md border flex items-center justify-center" style={{ borderColor: 'var(--border)' }}>
+                      <IconMinus size={10} />
+                    </button>
+                    <span className="text-[12px] font-bold w-5 text-center" style={{ fontFamily: 'var(--font-mono)' }}>{quantity}</span>
+                    <button onClick={() => addToCart(item.id)} className="w-6 h-6 rounded-md flex items-center justify-center" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                      <IconPlus size={10} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="px-4 pb-4">
+              <div className="mb-3 rounded-[12px] border px-3 py-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                <p className="text-[11px] font-semibold mb-2" style={{ color: 'var(--text-secondary)' }}>Enviar a mesa</p>
+                <select
+                  value={selectedTableId}
+                  onChange={(event) => setSelectedTableId(event.target.value)}
+                  className="w-full rounded-[10px] border px-3 py-2 text-[13px] outline-none"
+                  style={{ background: 'var(--bg-input)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+                >
+                  {availableTables.map((table) => (
+                    <option key={table.id} value={table.id}>
+                      {table.name ?? `Mesa ${table.number.toString().padStart(2, '0')}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex justify-between py-3 border-t font-bold text-[15px]" style={{ borderColor: 'var(--border)' }}>
+                <span>Total</span>
+                <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>{formatCurrency(total)}</span>
+              </div>
+              <button
+                onClick={() => { void submitOrder(); }}
+                disabled={isSyncing || !selectedTableId}
+                className="w-full py-3 rounded-[12px] font-bold text-[14px] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                <IconCheck size={16} /> Enviar a cocina
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MobileTablesTab() {
+  const { session } = useAuth();
+  const { tables, transferableWaiters, transferTable, requestBilling, backendMessage, isSyncing, getTableDetail } = useWaiter();
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  const [selectedTargetWaiterId, setSelectedTargetWaiterId] = useState('');
+  const [detailMessage, setDetailMessage] = useState('');
+  const [isLoadingDetail, setIsLoadingDetail] = useState(false);
+  const [detail, setDetail] = useState<Awaited<ReturnType<typeof getTableDetail>> | null>(null);
+
+  const statusColor: Record<TableStatus, string> = {
+    available: 'var(--success)',
+    occupied: 'var(--warning)',
+    reserved: 'var(--info)',
+    cleaning: 'var(--text-muted)',
+  };
+  const statusLabel: Record<TableStatus, string> = {
+    available: 'disponible',
+    occupied: 'ocupada',
+    reserved: 'reservada',
+    cleaning: 'limpieza',
+  };
+
+  const loadTableDetail = async (tableId: string) => {
+    setIsLoadingDetail(true);
+    try {
+      const payload = await getTableDetail(tableId);
+      setDetail(payload);
+      setSelectedTableId(tableId);
+      setSelectedTargetWaiterId('');
+      setDetailMessage('');
+    } catch (error) {
+      setDetailMessage(error instanceof Error ? error.message : 'No se pudo cargar el detalle operativo de la mesa.');
+    } finally {
+      setIsLoadingDetail(false);
+    }
+  };
+
+  const handleTransfer = async () => {
+    if (!selectedTableId || !selectedTargetWaiterId) {
+      setDetailMessage('Selecciona un mesero destino para transferir la mesa.');
+      return;
+    }
+
+    const result = await transferTable(selectedTableId, selectedTargetWaiterId);
+    setDetailMessage(result.message);
+    if (result.ok) {
+      await loadTableDetail(selectedTableId);
+    }
+  };
+
+  const handleRequestBilling = async () => {
+    const activeOrderId = detail?.activeOrder?.id;
+    if (!activeOrderId) {
+      setDetailMessage('La mesa no tiene una cuenta activa para solicitar cobro.');
+      return;
+    }
+
+    const result = await requestBilling(activeOrderId);
+    setDetailMessage(result.message);
+  };
+
+  const canManageAll = session?.user.actor === 'administrador';
+  const waiterOptions = transferableWaiters
+    .filter((user) => canManageAll || user.name !== detail?.table.waiter)
+    .map((user) => ({ value: user.id, label: `${user.name}${user.shiftLabel ? ` · ${user.shiftLabel}` : ''}` }));
+
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <div className="px-4 pt-4 pb-2 border-b" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h1 className="text-[18px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>Mesas</h1>
+            <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>Toca una mesa para ver alertas, cuentas y transferencias.</p>
+          </div>
+          <Badge variant="accent">{tables.length}</Badge>
+        </div>
+        {(backendMessage || detailMessage) && (
+          <div className="mt-2 rounded-[12px] border px-3 py-2" style={{ borderColor: 'var(--warning)', background: 'var(--warning-bg)' }}>
+            <p className="text-[10px] leading-snug" style={{ color: 'var(--warning)' }}>{detailMessage || backendMessage}</p>
+          </div>
+        )}
+      </div>
+      <div className="grid grid-cols-3 gap-2.5 p-4">
+        {tables.map((table) => (
+          <button
+            key={table.id}
+            onClick={() => { void loadTableDetail(table.id); }}
+            className="rounded-[12px] border p-3 flex flex-col items-center gap-2 text-center hover:brightness-105 transition-all"
+            style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}
+          >
+            <p className="text-[16px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{table.number.toString().padStart(2, '0')}</p>
+            <span className="w-2 h-2 rounded-full" style={{ background: statusColor[table.status] }} />
+            <p className="text-[10px] capitalize" style={{ color: statusColor[table.status] }}>{statusLabel[table.status]}</p>
+            {table.activeAlerts && table.activeAlerts.length > 0 && <Badge variant="warning" size="sm">{table.activeAlerts.length} alertas</Badge>}
+          </button>
+        ))}
+      </div>
+
+      <Modal open={Boolean(selectedTableId)} onClose={() => setSelectedTableId(null)} title={detail ? detail.table.name ?? `Mesa ${detail.table.number.toString().padStart(2, '0')}` : 'Mesa'} width={420}>
+        <div className="p-4 space-y-4">
+          {isLoadingDetail && <Card><p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>Cargando detalle de la mesa...</p></Card>}
+          {!isLoadingDetail && detail && (
+            <>
+              <Card>
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Atención actual</p>
+                      <p className="mt-1 text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>{detail.table.waiter ?? 'Sin asignar'}</p>
+                    </div>
+                    <Badge variant={detail.activeOrder ? 'warning' : 'success'}>{detail.activeOrder ? 'Servicio activo' : 'Libre'}</Badge>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-[10px] px-3 py-2" style={{ background: 'var(--bg-surface)' }}>
+                      <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Listos</p>
+                      <p className="mt-1 text-[15px] font-bold" style={{ color: 'var(--text-primary)' }}>{detail.kitchenSummary.readyCount}</p>
+                    </div>
+                    <div className="rounded-[10px] px-3 py-2" style={{ background: 'var(--bg-surface)' }}>
+                      <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>En preparación</p>
+                      <p className="mt-1 text-[15px] font-bold" style={{ color: 'var(--text-primary)' }}>{detail.kitchenSummary.preparingCount}</p>
+                    </div>
+                  </div>
+                </div>
+              </Card>
+
+              <Card>
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <IconUsers size={16} />
+                    <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Transferir mesa</p>
+                  </div>
+                  <Select options={[{ value: '', label: 'Selecciona un mesero destino' }, ...waiterOptions]} value={selectedTargetWaiterId} onChange={setSelectedTargetWaiterId} label="Mesero destino" />
+                  <Button fullWidth variant="secondary" disabled={isSyncing || waiterOptions.length === 0} onClick={() => { void handleTransfer(); }}>
+                    Transferir mesa
+                  </Button>
+                </div>
+              </Card>
+
+              <Card>
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <IconBell size={16} />
+                    <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Alertas de la mesa</p>
+                  </div>
+                  {detail.serviceAlerts.length === 0 ? (
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>No hay alertas abiertas para esta mesa.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {detail.serviceAlerts.map((alert) => (
+                        <div key={alert.id} className="rounded-[10px] px-3 py-2" style={{ background: 'var(--bg-surface)' }}>
+                          <p className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>{alert.message}</p>
+                          <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>{alert.type}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <Button fullWidth disabled={isSyncing || !detail.activeOrder} onClick={() => { void handleRequestBilling(); }}>
+                    Solicitar cuenta o cobro
+                  </Button>
+                </div>
+              </Card>
+            </>
+          )}
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function MobileOrdersTab() {
+  const { activeOrders, alerts, backendMessage, isSyncing, splitOrder, getKitchenStatus, sendToKitchen, createAdditionalAccount, activateAccount, markAlertRead } = useWaiter();
+  const [selectedOrder, setSelectedOrder] = useState<PosOrder | null>(null);
+  const [selectedLineId, setSelectedLineId] = useState('');
+  const [splitQuantity, setSplitQuantity] = useState('1');
+  const [selectedAccountId, setSelectedAccountId] = useState('');
+  const [kitchenStatus, setKitchenStatus] = useState<Awaited<ReturnType<typeof getKitchenStatus>> | null>(null);
+  const [localMessage, setLocalMessage] = useState('');
+
+  useEffect(() => {
+    if (!selectedOrder) {
+      setKitchenStatus(null);
+      return;
+    }
+
+    void (async () => {
+      try {
+        const payload = await getKitchenStatus(selectedOrder.id);
+        setKitchenStatus(payload);
+      } catch (error) {
+        setLocalMessage(error instanceof Error ? error.message : 'No se pudo cargar el estado de cocina.');
+      }
+    })();
+  }, [getKitchenStatus, selectedOrder]);
+
+  const activeAccounts = selectedOrder ? activeOrders.filter((order) => order.tableId === selectedOrder.tableId) : [];
+  const selectedLine = selectedOrder?.items.find((item) => item.id === selectedLineId);
+
+  const handleSplit = async () => {
+    if (!selectedOrder || !selectedLineId) {
+      setLocalMessage('Selecciona una línea del pedido para dividirla.');
+      return;
+    }
+
+    const quantity = Math.max(1, Number.parseInt(splitQuantity, 10) || 1);
+    const result = await splitOrder(selectedOrder.id, {
+      targetAccountId: selectedAccountId || undefined,
+      items: [{ itemId: selectedLineId, quantity }],
+    });
+    setLocalMessage(result.message);
+    if (result.ok) {
+      setSelectedLineId('');
+      setSplitQuantity('1');
+      setSelectedAccountId('');
+      setSelectedOrder(result.result?.sourceOrder ?? null);
+    }
+  };
+
+  const handleSendToKitchen = async (orderId: string) => {
+    const result = await sendToKitchen(orderId);
+    setLocalMessage(result.message);
+  };
+
+  const handleCreateAccount = async (orderId: string) => {
+    const result = await createAdditionalAccount(orderId);
+    setLocalMessage(result.message);
+    if (result.ok && result.order) {
+      setSelectedAccountId(result.order.id);
+    }
+  };
+
+  const handleSelectAccount = async (orderId: string, accountId: string) => {
+    const result = await activateAccount(orderId, accountId);
+    setLocalMessage(result.message);
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <div className="px-4 pt-4 pb-2 border-b" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h1 className="text-[18px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>Mis pedidos</h1>
+            <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>Abre un pedido para ver cocina, cuentas y división.</p>
+          </div>
+          <Badge variant="accent">{activeOrders.length}</Badge>
+        </div>
+        {(backendMessage || localMessage) && (
+          <div className="mt-2 rounded-[12px] border px-3 py-2" style={{ borderColor: 'var(--warning)', background: 'var(--warning-bg)' }}>
+            <p className="text-[10px] leading-snug" style={{ color: 'var(--warning)' }}>{localMessage || backendMessage}</p>
+          </div>
+        )}
+      </div>
+
+      <div className="p-4 space-y-3">
+        {alerts.length > 0 && (
+          <Card>
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <IconWarning size={16} />
+                <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Alertas operativas</p>
+              </div>
+              {alerts.slice(0, 3).map((alert) => (
+                <div key={alert.id} className="rounded-[10px] px-3 py-2 flex items-start justify-between gap-3" style={{ background: 'var(--bg-surface)' }}>
+                  <div>
+                    <p className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>{alert.message}</p>
+                    <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>{alert.type}</p>
+                  </div>
+                  {alert.source !== 'kitchen' && (
+                    <button className="text-[10px] font-semibold" style={{ color: 'var(--accent)' }} onClick={() => { void markAlertRead(alert.id); }}>
+                      Atendida
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
+
+        {activeOrders.map((order) => (
+          <button key={order.id} onClick={() => setSelectedOrder(order)} className="w-full text-left rounded-[12px] border p-3.5" style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}>
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}>Pedido #{order.number}</p>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Mesa {order.tableNumber ?? '-'} · {order.items.length} ítems</p>
+              </div>
+              <span className="px-2 py-1 rounded-full text-[11px] font-semibold" style={{
+                background: order.status === 'ready' ? 'var(--success-bg)' : order.status === 'preparing' ? 'var(--warning-bg)' : order.status === 'open' ? 'var(--info-bg)' : 'var(--bg-surface)',
+                color: order.status === 'ready' ? 'var(--success)' : order.status === 'preparing' ? 'var(--warning)' : order.status === 'open' ? 'var(--info)' : 'var(--text-muted)',
+              }}>{order.status === 'open' ? 'Abierto' : order.status === 'preparing' ? 'Preparando' : order.status === 'ready' ? 'Listo' : 'Entregado'}</span>
+            </div>
+            <div className="flex justify-between items-center mt-2.5">
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{order.guests} comensales</span>
+              <span className="font-bold text-[14px]" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>{formatCurrency(order.total)}</span>
+            </div>
+          </button>
+        ))}
+        {activeOrders.length === 0 && (
+          <div className="rounded-[12px] border p-4 text-center" style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}>
+            <p className="text-[12px]" style={{ color: 'var(--text-muted)' }}>No hay pedidos activos en este momento.</p>
+          </div>
+        )}
+      </div>
+
+      <Modal open={Boolean(selectedOrder)} onClose={() => setSelectedOrder(null)} title={selectedOrder ? `Pedido #${selectedOrder.number}` : 'Pedido'} width={430}>
+        <div className="p-4 space-y-4">
+          {selectedOrder && (
+            <>
+              <Card>
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Estado de cocina</p>
+                      <p className="mt-1 text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>{kitchenStatus?.status ?? selectedOrder.status}</p>
+                    </div>
+                    <Badge variant="info">{selectedOrder.accountLabel}</Badge>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-[10px] px-3 py-2" style={{ background: 'var(--bg-surface)' }}>
+                      <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Pend.</p>
+                      <p className="mt-1 text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}>{kitchenStatus?.pendingCount ?? 0}</p>
+                    </div>
+                    <div className="rounded-[10px] px-3 py-2" style={{ background: 'var(--bg-surface)' }}>
+                      <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Prep.</p>
+                      <p className="mt-1 text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}>{kitchenStatus?.preparingCount ?? 0}</p>
+                    </div>
+                    <div className="rounded-[10px] px-3 py-2" style={{ background: 'var(--bg-surface)' }}>
+                      <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Listos</p>
+                      <p className="mt-1 text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}>{kitchenStatus?.readyCount ?? 0}</p>
+                    </div>
+                  </div>
+                  <div className="grid gap-2">
+                    <Button fullWidth onClick={() => { void handleSendToKitchen(selectedOrder.id); }} disabled={isSyncing}>Enviar / reenviar a cocina</Button>
+                  </div>
+                </div>
+              </Card>
+
+              <Card>
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <IconShoppingCart size={16} />
+                    <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Dividir cuenta</p>
+                  </div>
+                  <div className="space-y-2">
+                    {selectedOrder.items.map((item) => (
+                      <button key={item.id} onClick={() => setSelectedLineId(item.id)} className="w-full rounded-[10px] px-3 py-2 text-left" style={{ background: selectedLineId === item.id ? 'var(--accent-subtle)' : 'var(--bg-surface)' }}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <p className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>{item.productName}</p>
+                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>{item.quantity} unidades</p>
+                          </div>
+                          <span className="text-[11px] font-semibold" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>{formatCurrency(item.subtotal)}</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Select options={[{ value: '', label: 'Crear cuenta nueva' }, ...activeAccounts.filter((order) => order.id !== selectedOrder.id).map((order) => ({ value: order.id, label: order.accountLabel }))]} value={selectedAccountId} onChange={setSelectedAccountId} label="Cuenta destino" />
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>Cantidad</label>
+                      <input value={splitQuantity} onChange={(event) => setSplitQuantity(event.target.value)} className="rounded-[10px] border px-3 py-2 text-[13px] outline-none" style={{ background: 'var(--bg-input)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+                    </div>
+                  </div>
+                  {selectedLine && (
+                    <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Disponible para mover: {selectedLine.quantity} unidad(es).</p>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button variant="secondary" onClick={() => { void handleCreateAccount(selectedOrder.id); }} disabled={isSyncing}>Nueva cuenta</Button>
+                    <Button onClick={() => { void handleSplit(); }} disabled={isSyncing || !selectedLineId}>Dividir ahora</Button>
+                  </div>
+                </div>
+              </Card>
+
+              <Card>
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <IconKitchen size={16} />
+                    <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Cuentas de la mesa</p>
+                  </div>
+                  <div className="space-y-2">
+                    {activeAccounts.map((account) => (
+                      <div key={account.id} className="rounded-[10px] px-3 py-2 flex items-center justify-between gap-2" style={{ background: 'var(--bg-surface)' }}>
+                        <div>
+                          <p className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>{account.accountLabel}</p>
+                          <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>{formatCurrency(account.total)}</p>
+                        </div>
+                        <Button size="xs" variant={account.id === selectedOrder.id ? 'primary' : 'secondary'} onClick={() => { void handleSelectAccount(selectedOrder.id, account.id); }}>
+                          {account.id === selectedOrder.id ? 'Activa' : 'Seleccionar'}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </Card>
+            </>
+          )}
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function MobileProfileTab() {
+  const { session, signOut } = useAuth();
+  const { activeOrders, alerts, tables } = useWaiter();
+  const servedGuests = activeOrders.reduce((sum, order) => sum + order.guests, 0);
+
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <div className="px-4 pt-4 pb-4 border-b" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+        <h1 className="text-[18px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>Perfil</h1>
+      </div>
+      <div className="p-4 space-y-4">
+        <div className="flex flex-col items-center py-6 gap-3">
+          <div className="w-20 h-20 rounded-full flex items-center justify-center font-bold text-[24px]" style={{ background: 'var(--accent-subtle)', color: 'var(--accent)' }}>
+            {session?.user.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() ?? '??'}
+          </div>
+          <div className="text-center">
+            <p className="font-bold text-[16px]" style={{ color: 'var(--text-primary)' }}>{session?.user.name ?? 'Operador'}</p>
+            <p className="text-[12px]" style={{ color: 'var(--text-muted)' }}>{session?.user.roleName ?? 'Mesero'}{session?.user.shiftLabel ? ` · ${session.user.shiftLabel}` : ''}</p>
+          </div>
+        </div>
+        <div className="rounded-[12px] border divide-y overflow-hidden" style={{ borderColor: 'var(--border)' }}>
+          {[
+            `Mesas visibles: ${tables.length}`,
+            `Pedidos activos: ${activeOrders.length}`,
+            `Alertas abiertas: ${alerts.length}`,
+            `Comensales atendidos: ${servedGuests}`,
+          ].map((item) => (
+            <div key={item} className="flex justify-between items-center px-4 py-3" style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}>
+              <span className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>{item.split(':')[0]}</span>
+              <span className="font-semibold text-[13px]" style={{ color: 'var(--text-primary)' }}>{item.split(':')[1]?.trim()}</span>
+            </div>
+          ))}
+        </div>
+        <Button variant="secondary" fullWidth onClick={() => { void signOut(); }}>Cerrar sesión</Button>
+      </div>
+    </div>
+  );
+}
+
+export default function MobileWaiterScreen({ publicAccess = false }: { publicAccess?: boolean }) {
+  const { tables, alerts } = useWaiter();
+  const { mobileTab: tab, setMobileTab: setTab } = useNavigation();
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
+  const qrParams = useMemo(readQrParams, []);
+
+  if (publicAccess) {
+    return <PublicQrScreen />;
+  }
+
+  useEffect(() => {
+    if (qrParams.entry !== 'qr') {
+      return;
+    }
+
+    if (qrParams.mode === 'account') {
+      setTab('orders');
+      return;
+    }
+
+    setTab('menu');
+  }, [qrParams.entry, qrParams.mode, setTab]);
+
+  const tabs = [
+    { id: 'menu', label: 'Menú', icon: <IconHome size={20} /> },
+    { id: 'tables', label: 'Mesas', icon: <IconTable size={20} />, badge: tables.filter((table) => table.activeAlerts && table.activeAlerts.length > 0).length },
+    { id: 'orders', label: 'Pedidos', icon: <IconClock size={20} />, badge: alerts.length },
+    { id: 'profile', label: 'Perfil', icon: <IconUser size={20} /> },
+  ] as const;
+
+  return (
+    <PhoneFrame>
+      <div className="flex-1 overflow-hidden flex flex-col">
+        {tab === 'menu' && <MobileMenuTab cart={cart} setCart={setCart} />}
+        {tab === 'tables' && <MobileTablesTab />}
+        {tab === 'orders' && <MobileOrdersTab />}
+        {tab === 'profile' && <MobileProfileTab />}
+      </div>
+
+      <div className="absolute bottom-0 left-0 right-0 flex border-t" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)', height: 72 }}>
+        {tabs.map((tabItem) => {
+          const active = tab === tabItem.id;
+          return (
+            <button key={tabItem.id} onClick={() => setTab(tabItem.id as MobileTab)} className="flex-1 flex flex-col items-center justify-center gap-1 relative transition-colors" style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}>
+              <div className="relative">
+                {tabItem.id === 'menu' && cartCount > 0 && (
+                  <span className="absolute -top-1 -right-2 w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold" style={{ background: 'var(--error)', color: '#fff' }}>{cartCount}</span>
+                )}
+                {tabItem.badge && tabItem.badge > 0 && tabItem.id !== 'menu' && (
+                  <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center text-[8px] font-bold" style={{ background: 'var(--warning)', color: '#fff' }}>{tabItem.badge}</span>
+                )}
+                {tabItem.icon}
+              </div>
+              <span className="text-[9px] font-medium">{tabItem.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </PhoneFrame>
+  );
+}

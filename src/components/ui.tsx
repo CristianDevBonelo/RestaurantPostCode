@@ -1,0 +1,323 @@
+import { useEffect, useId, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes } from 'react';
+
+/* ═══════════════════════════════════════════════════════════
+   DS BUTTON
+   variants: primary | secondary | ghost | outline | danger
+   sizes: sm | md | lg
+   ═══════════════════════════════════════════════════════════ */
+
+type BtnVariant = 'primary' | 'secondary' | 'ghost' | 'outline' | 'danger' | 'accent';
+type BtnSize = 'xs' | 'sm' | 'md' | 'lg';
+
+const btnBase = 'inline-flex items-center justify-center gap-2 font-medium cursor-pointer border transition-all duration-150 select-none whitespace-nowrap';
+
+const btnVariants: Record<BtnVariant, string> = {
+  primary:   'text-white border-transparent',
+  secondary: 'border-transparent',
+  ghost:     'border-transparent',
+  outline:   'bg-transparent',
+  danger:    'text-white border-transparent',
+  accent:    'border-transparent',
+};
+
+const btnSizes: Record<BtnSize, string> = {
+  xs: 'px-2.5 py-1 text-[11px] rounded-[6px]',
+  sm: 'px-3 py-1.5 text-[13px] rounded-[8px]',
+  md: 'px-4 py-2 text-[14px] rounded-[10px]',
+  lg: 'px-5 py-2.5 text-[15px] rounded-[12px]',
+};
+
+interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: BtnVariant;
+  size?: BtnSize;
+  children: ReactNode;
+  fullWidth?: boolean;
+  loading?: boolean;
+}
+
+export function Button({ variant = 'primary', size = 'md', children, fullWidth, loading, style, ...rest }: BtnProps) {
+  const variantStyle: React.CSSProperties =
+    variant === 'primary'   ? { background: 'var(--accent)', color: 'var(--accent-fg)' } :
+    variant === 'accent'    ? { background: 'var(--accent)', color: 'var(--accent-fg)' } :
+    variant === 'secondary' ? { background: 'var(--bg-card)', color: 'var(--text-primary)' } :
+    variant === 'ghost'     ? { background: 'transparent', color: 'var(--text-secondary)' } :
+    variant === 'outline'   ? { background: 'transparent', color: 'var(--accent)', borderColor: 'var(--accent)' } :
+    variant === 'danger'    ? { background: 'var(--error)', color: '#fff' } :
+    {};
+
+  return (
+    <button
+      className={`${btnBase} ${btnVariants[variant]} ${btnSizes[size]} ${fullWidth ? 'w-full' : ''} ${rest.disabled || loading ? 'opacity-50 cursor-not-allowed' : 'hover:brightness-110 active:scale-[0.98]'}`}
+      style={{
+        borderRadius: 'var(--button-radius)',
+        fontWeight: 'var(--button-font-weight)',
+        letterSpacing: 'var(--button-letter-spacing)',
+        textTransform: 'var(--button-text-transform)',
+        boxShadow: 'var(--button-shadow)',
+        ...variantStyle,
+        ...style,
+      }}
+      disabled={rest.disabled || loading}
+      {...rest}
+    >
+      {loading && <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />}
+      {children}
+    </button>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+   DS BADGE
+   ═══════════════════════════════════════════════════════════ */
+
+type BadgeVariant = 'success' | 'warning' | 'error' | 'info' | 'muted' | 'accent';
+
+interface BadgeProps { variant?: BadgeVariant; children: ReactNode; dot?: boolean; size?: 'sm' | 'md'; }
+
+export function Badge({ variant = 'muted', children, dot, size = 'md' }: BadgeProps) {
+  const s: React.CSSProperties =
+    variant === 'success' ? { background: 'var(--success-bg)', color: 'var(--success)' } :
+    variant === 'warning' ? { background: 'var(--warning-bg)', color: 'var(--warning)' } :
+    variant === 'error'   ? { background: 'var(--error-bg)', color: 'var(--error)' } :
+    variant === 'info'    ? { background: 'var(--info-bg)', color: 'var(--info)' } :
+    variant === 'accent'  ? { background: 'var(--accent-subtle)', color: 'var(--accent)' } :
+    { background: 'var(--bg-card)', color: 'var(--text-secondary)' };
+
+  return (
+    <span className={`inline-flex items-center gap-1 border border-transparent ${size === 'sm' ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-[11px]'}`} style={{
+      borderRadius: 'var(--badge-radius)',
+      fontWeight: 'var(--badge-font-weight)',
+      letterSpacing: 'var(--badge-letter-spacing)',
+      ...s,
+    }}>
+      {dot && <span className="w-1.5 h-1.5 rounded-full bg-current" />}
+      {children}
+    </span>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+   DS INPUT
+   ═══════════════════════════════════════════════════════════ */
+
+interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+  icon?: ReactNode;
+  label?: string;
+  error?: string;
+  helper?: string;
+}
+
+export function Input({ icon, label, error, helper, className = '', style, ...rest }: InputProps) {
+  const inputId = useId();
+
+  return (
+    <div className="flex flex-col gap-1">
+      {label && <label htmlFor={inputId} className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>{label}</label>}
+      <div className="relative">
+        {icon && <span className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--text-muted)' }}>{icon}</span>}
+        <input
+          id={inputId}
+          className={`w-full border text-[14px] outline-none focus:ring-2 transition-all duration-150 ${icon ? 'pl-9' : ''} ${className}`}
+          style={{
+            background: 'var(--bg-input)',
+            border: `${error ? '1px' : 'var(--input-border-width)'} solid ${error ? 'var(--error)' : 'var(--border)'}`,
+            color: 'var(--text-primary)',
+            borderRadius: 'var(--input-radius)',
+            paddingTop: 'var(--input-padding-y)',
+            paddingBottom: 'var(--input-padding-y)',
+            paddingRight: 'var(--input-padding-x)',
+            paddingLeft: icon ? '2.25rem' : 'var(--input-padding-x)',
+            '--tw-ring-color': 'var(--accent-subtle)',
+            ...style,
+          } as React.CSSProperties}
+          {...rest}
+        />
+      </div>
+      {error  && <p className="text-[11px]" style={{ color: 'var(--error)' }}>{error}</p>}
+      {helper && !error && <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{helper}</p>}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+   DS CARD
+   ═══════════════════════════════════════════════════════════ */
+
+interface CardProps { children: ReactNode; className?: string; style?: React.CSSProperties; padding?: 'none' | 'sm' | 'md' | 'lg'; onClick?: () => void; }
+
+export function Card({ children, className = '', style, padding = 'md', onClick }: CardProps) {
+  const padMap = { none: '', sm: 'p-3', md: 'p-4', lg: 'p-6' };
+  return (
+    <div
+      className={`rounded-[14px] border ${padMap[padding]} ${onClick ? 'cursor-pointer hover:brightness-105 active:scale-[0.99] transition-all duration-150' : ''} ${className}`}
+      style={{
+        background: 'var(--bg-card)',
+        borderColor: 'var(--border)',
+        borderWidth: 'var(--card-border-width)',
+        borderRadius: 'var(--card-radius)',
+        boxShadow: 'var(--card-shadow)',
+        ...style,
+      }}
+      onClick={onClick}
+    >
+      {children}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+   DS STAT CARD
+   ═══════════════════════════════════════════════════════════ */
+
+interface StatCardProps { label: string; value: string; change?: string; positive?: boolean; icon?: ReactNode; accent?: boolean; }
+
+export function StatCard({ label, value, change, positive, icon, accent }: StatCardProps) {
+  return (
+    <Card className="flex flex-col gap-3" style={accent ? { background: 'var(--accent)', borderColor: 'transparent' } : {}}>
+      <div className="flex items-start justify-between">
+        <p className="text-[12px] font-medium uppercase tracking-wide" style={{ color: accent ? 'rgba(0,0,0,0.6)' : 'var(--text-muted)' }}>{label}</p>
+        {icon && <span className="opacity-70" style={{ color: accent ? '#000' : 'var(--text-muted)' }}>{icon}</span>}
+      </div>
+      <p className="text-[28px] font-bold leading-none" style={{ fontFamily: 'var(--font-display)', color: accent ? '#000' : 'var(--text-primary)' }}>{value}</p>
+      {change && (
+        <p className="text-[11px] font-medium" style={{ color: positive ? 'var(--success)' : 'var(--error)' }}>
+          {positive ? '▲' : '▼'} {change}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+   DS TOGGLE (SWITCH)
+   ═══════════════════════════════════════════════════════════ */
+
+interface ToggleProps { checked: boolean; onChange: (v: boolean) => void; label?: string; size?: 'sm' | 'md'; }
+
+export function Toggle({ checked, onChange, label, size = 'md' }: ToggleProps) {
+  const isSmall = size === 'sm';
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className="inline-flex items-center gap-2 cursor-pointer"
+      onClick={() => onChange(!checked)}
+    >
+      <span
+        className={`relative rounded-full transition-colors duration-200 ${isSmall ? 'w-8 h-4' : 'w-10 h-5'}`}
+        style={{ background: checked ? 'var(--accent)' : 'var(--border-strong)' }}
+      >
+        <div
+          className={`absolute top-0.5 rounded-full bg-white shadow transition-transform duration-200 ${isSmall ? 'w-3 h-3' : 'w-4 h-4'}`}
+          style={{ transform: `translateX(${checked ? (isSmall ? '18px' : '22px') : '2px'})` }}
+        />
+      </span>
+      {label && <span className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>{label}</span>}
+    </button>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+   DS AVATAR
+   ═══════════════════════════════════════════════════════════ */
+
+interface AvatarProps { src?: string; name?: string; size?: number; }
+
+export function Avatar({ src, name, size = 32 }: AvatarProps) {
+  const initials = name ? name.split(' ').map(p => p[0]).join('').slice(0,2).toUpperCase() : '?';
+  return (
+    <div className="rounded-full overflow-hidden flex items-center justify-center font-semibold text-[12px] flex-shrink-0"
+      style={{ width: size, height: size, background: src ? 'transparent' : 'var(--accent)', color: 'var(--accent-fg)' }}>
+      {src ? <img src={src} alt={name} className="w-full h-full object-cover" /> : initials}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+   DS DIVIDER
+   ═══════════════════════════════════════════════════════════ */
+
+export function Divider({ label }: { label?: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className="flex-1 h-px" style={{ background: 'var(--border)' }} />
+      {label && <span className="text-[11px] uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>{label}</span>}
+      <div className="flex-1 h-px" style={{ background: 'var(--border)' }} />
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+   DS MODAL OVERLAY
+   ═══════════════════════════════════════════════════════════ */
+
+interface ModalProps { open: boolean; onClose: () => void; title?: string; children: ReactNode; width?: number; }
+
+export function Modal({ open, onClose, title, children, width = 480 }: ModalProps) {
+  useEffect(() => {
+    if (!open) return;
+
+    const prevOverflow = document.body.style.overflow;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto p-4"
+      style={{ background: 'var(--bg-overlay)' }}
+      onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="flex min-h-full items-start justify-center py-4 sm:items-center">
+        <div className="rounded-[20px] border overflow-hidden w-full" style={{ maxWidth: width, maxHeight: 'calc(100vh - 2rem)', background: 'var(--bg-surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-xl)' }}>
+        {title && (
+          <div className="flex items-center justify-between px-6 py-4 border-b" style={{ borderColor: 'var(--border)' }}>
+            <h2 className="font-semibold text-[16px]" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{title}</h2>
+            <button onClick={onClose} className="w-7 h-7 rounded-full flex items-center justify-center hover:brightness-110 transition-all" style={{ background: 'var(--bg-card)', color: 'var(--text-muted)' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        )}
+          <div className="overflow-y-auto" style={{ maxHeight: title ? 'calc(100vh - 6.5rem)' : 'calc(100vh - 2rem)' }}>{children}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+   DS SELECT
+   ═══════════════════════════════════════════════════════════ */
+
+interface SelectProps { options: { value: string; label: string }[]; value: string; onChange: (v: string) => void; label?: string; }
+
+export function Select({ options, value, onChange, label }: SelectProps) {
+  const selectId = useId();
+
+  return (
+    <div className="flex flex-col gap-1">
+      {label && <label htmlFor={selectId} className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>{label}</label>}
+      <select
+        id={selectId}
+        className="rounded-[10px] border px-3 py-2 text-[13px] outline-none appearance-none cursor-pointer"
+        style={{ background: 'var(--bg-input)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+      >
+        {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </div>
+  );
+}

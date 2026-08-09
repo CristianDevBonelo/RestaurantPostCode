@@ -1,0 +1,244 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600;9..40,700;9..40,800&family=DM+Mono:wght@300;400;500&display=swap');
+
+@import 'tailwindcss';
+
+/* ═══════════════════════════════════════════════════════════════
+   RESTO POS — DESIGN SYSTEM TOKENS
+   Light: :root   |   Dark: .dark
+   ═══════════════════════════════════════════════════════════════ */
+
+:root {
+  /* SURFACES */
+  --bg-base:        #F5F3EF;
+  --bg-surface:     #FFFFFF;
+  --bg-card:        #EDEAE4;
+  --bg-sidebar:     #E8E5DF;
+  --bg-input:       #FFFFFF;
+  --bg-overlay:     rgba(0,0,0,0.42);
+  --bg-hover:       rgba(0,0,0,0.04);
+
+  /* ACCENT — gold/amber */
+  --accent:         #C9963A;
+  --accent-hover:   #B8842E;
+  --accent-subtle:  rgba(201,150,58,0.12);
+  --accent-fg:      #FFFFFF;
+
+  /* TEXT */
+  --text-primary:   #0F0F0F;
+  --text-secondary: #4A4A4A;
+  --text-muted:     #888888;
+  --text-disabled:  #BBBBBB;
+  --text-on-accent: #FFFFFF;
+
+  /* BORDERS */
+  --border:         #DDDAD4;
+  --border-strong:  #C8C5BF;
+  --border-focus:   #C9963A;
+
+  /* STATUS */
+  --success:        #2E7D52;
+  --success-bg:     #EBF6F0;
+  --warning:        #A05F00;
+  --warning-bg:     #FFF4DE;
+  --error:          #C0392B;
+  --error-bg:       #FDEDEC;
+  --info:           #1A6EBD;
+  --info-bg:        #E8F2FD;
+
+  /* TABLE STATUS */
+  --status-available:  #2E7D52;
+  --status-occupied:   #C9963A;
+  --status-reserved:   #1A6EBD;
+  --status-cleaning:   #888888;
+
+  /* TYPOGRAPHY */
+  --font-display: 'DM Sans', system-ui, sans-serif;
+  --font-body:    'Inter', system-ui, sans-serif;
+  --font-mono:    'DM Mono', 'Courier New', monospace;
+
+  /* TYPE SCALE */
+  --text-2xs:  0.625rem;
+  --text-xs:   0.6875rem;
+  --text-sm:   0.8125rem;
+  --text-base: 0.9375rem;
+  --text-lg:   1.0625rem;
+  --text-xl:   1.25rem;
+  --text-2xl:  1.5rem;
+  --text-3xl:  1.875rem;
+  --text-4xl:  2.375rem;
+
+  /* LINE HEIGHTS */
+  --leading-tight:   1.2;
+  --leading-snug:    1.375;
+  --leading-normal:  1.5;
+  --leading-relaxed: 1.65;
+
+  /* RADIUS */
+  --radius-xs:   4px;
+  --radius-sm:   8px;
+  --radius-md:   12px;
+  --radius-lg:   16px;
+  --radius-xl:   24px;
+  --radius-full: 9999px;
+
+  /* SHADOWS */
+  --shadow-xs: 0 1px 2px rgba(0,0,0,0.05);
+  --shadow-sm: 0 1px 4px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.05);
+  --shadow-md: 0 4px 12px rgba(0,0,0,0.10), 0 2px 4px rgba(0,0,0,0.06);
+  --shadow-lg: 0 8px 24px rgba(0,0,0,0.12), 0 4px 8px rgba(0,0,0,0.07);
+  --shadow-xl: 0 20px 48px rgba(0,0,0,0.15);
+
+  /* LAYOUT */
+  --sidebar-w:       60px;
+  --topbar-h:        56px;
+  --order-panel-w:   316px;
+  --grid-gap:        16px;
+  --grid-gap-sm:     8px;
+  --grid-gap-lg:     24px;
+}
+
+/* ─── DARK MODE ─── */
+.dark {
+  --bg-base:        #0D0D0D;
+  --bg-surface:     #161616;
+  --bg-card:        #1E1E1E;
+  --bg-sidebar:     #111111;
+  --bg-input:       #1A1A1A;
+  --bg-overlay:     rgba(0,0,0,0.72);
+  --bg-hover:       rgba(255,255,255,0.04);
+
+  --accent:         #D4A843;
+  --accent-hover:   #E8BC5A;
+  --accent-subtle:  rgba(212,168,67,0.15);
+  --accent-fg:      #111111;
+
+  --text-primary:   #F0F0F0;
+  --text-secondary: #A0A0A0;
+  --text-muted:     #5A5A5A;
+  --text-disabled:  #333333;
+  --text-on-accent: #111111;
+
+  --border:         #242424;
+  --border-strong:  #363636;
+  --border-focus:   #D4A843;
+
+  --success:        #4CAF50;
+  --success-bg:     #132218;
+  --warning:        #FF9800;
+  --warning-bg:     #251800;
+  --error:          #F44336;
+  --error-bg:       #220E0E;
+  --info:           #42A5F5;
+  --info-bg:        #081A28;
+
+  --status-available:  #4CAF50;
+  --status-occupied:   #D4A843;
+  --status-reserved:   #42A5F5;
+  --status-cleaning:   #7A7A7A;
+
+  --shadow-xs: 0 1px 2px rgba(0,0,0,0.45);
+  --shadow-sm: 0 1px 4px rgba(0,0,0,0.55), 0 1px 2px rgba(0,0,0,0.40);
+  --shadow-md: 0 4px 12px rgba(0,0,0,0.65), 0 2px 4px rgba(0,0,0,0.45);
+  --shadow-lg: 0 8px 24px rgba(0,0,0,0.75), 0 4px 8px rgba(0,0,0,0.55);
+  --shadow-xl: 0 20px 48px rgba(0,0,0,0.85);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   12-COLUMN GRID SYSTEM
+   ═══════════════════════════════════════════════════════════════ */
+
+.g12 {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: var(--grid-gap);
+}
+.g12-sm { gap: var(--grid-gap-sm); }
+.g12-lg { gap: var(--grid-gap-lg); }
+
+.c1  { grid-column: span 1; }
+.c2  { grid-column: span 2; }
+.c3  { grid-column: span 3; }
+.c4  { grid-column: span 4; }
+.c5  { grid-column: span 5; }
+.c6  { grid-column: span 6; }
+.c7  { grid-column: span 7; }
+.c8  { grid-column: span 8; }
+.c9  { grid-column: span 9; }
+.c10 { grid-column: span 10; }
+.c11 { grid-column: span 11; }
+.c12 { grid-column: span 12; }
+
+@media (max-width: 1024px) {
+  .md\:c6  { grid-column: span 6; }
+  .md\:c12 { grid-column: span 12; }
+}
+
+@media (max-width: 640px) {
+  .g12 { grid-template-columns: repeat(4, 1fr); }
+  .sm\:c4  { grid-column: span 4; }
+  .sm\:c2  { grid-column: span 2; }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   GLOBAL BASE
+   ═══════════════════════════════════════════════════════════════ */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  width: 100%;
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  color: var(--text-primary);
+  background: var(--bg-base);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  width: 100%;
+  min-width: 100vw;
+  height: 100vh;
+  min-height: 100dvh;
+}
+
+#root {
+  width: 100%;
+  min-width: 100vw;
+  height: 100vh;
+  min-height: 100dvh;
+  overflow: hidden;
+}
+
+/* SCROLLBARS */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: var(--radius-full);
+}
+::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+/* FOCUS */
+:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* TRANSITIONS */
+.t { transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1); }
+.t-fast { transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1); }
+
+/* FOOD CARD IMAGE */
+.food-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}

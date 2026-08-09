@@ -1,0 +1,10 @@
+{
+  "description": "Provides a responsive, multi-device interface with reusable components and design tokens for seamless light and dark mode experiences.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
