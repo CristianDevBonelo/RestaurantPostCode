@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { fetchOperationalSettings, saveOperationalSettings } from './operational-settings-api';
+import { useNotifications } from './notifications';
 import type { OperationalSettings } from './types';
 
 const FALLBACK_SETTINGS: OperationalSettings = {
@@ -32,6 +33,7 @@ function getErrorMessage(error: unknown) {
 }
 
 export function OperationalSettingsProvider({ children }: { children: ReactNode }) {
+  const { notifyResult } = useNotifications();
   const [settings, setSettings] = useState<OperationalSettings>(FALLBACK_SETTINGS);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -96,11 +98,15 @@ export function OperationalSettingsProvider({ children }: { children: ReactNode 
         setSettings(persisted);
         setBackendMessage(null);
         setUsingFallbackData(false);
-        return { ok: true, message: 'Configuración guardada correctamente.' };
+        const result = { ok: true, message: 'Configuración guardada correctamente.' };
+        notifyResult(result, { successTitle: 'Configuración guardada' });
+        return result;
       } catch (error) {
         const message = getErrorMessage(error);
         setBackendMessage(message);
-        return { ok: false, message };
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error de configuración' });
+        return result;
       } finally {
         setIsSaving(false);
       }

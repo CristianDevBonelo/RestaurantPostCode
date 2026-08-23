@@ -6,9 +6,14 @@ build/
 .vite/
 vite.config.*.timestamp-*
 *.tsbuildinfo
+coverage/
+tmp/
+temp/
+*.tmp
 *-debug.log*
 logs/
 *.log
 .claude-replay.*
 .tmp-*
 local-data/
+android/.gradle-user-home/

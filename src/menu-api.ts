@@ -1,4 +1,6 @@
 import type { MenuCategory, MenuItem } from './types';
+import { getTerminalId } from './terminal-id';
+import { resolveApiBase } from './api-base';
 
 interface CatalogResponseBody {
   categories: MenuCategory[];
@@ -29,21 +31,6 @@ export class MenuApiError extends Error {
     this.statusCode = statusCode;
   }
 }
-
-function resolveApiBase() {
-  if (typeof window === 'undefined') {
-    return 'http://127.0.0.1:3456/api';
-  }
-
-  const envBase = import.meta.env.VITE_MENU_API_URL;
-  if (typeof envBase === 'string' && envBase.trim()) {
-    return envBase.replace(/\/$/, '');
-  }
-
-  return 'http://127.0.0.1:3456/api';
-}
-
-const API_BASE = resolveApiBase();
 
 function buildFriendlyErrorMessage(actionLabel: string, statusCode?: number, backendMessage?: string) {
   if (statusCode === 400) {
@@ -81,9 +68,11 @@ async function request<T>(path: string, actionLabel: string, init?: RequestInit)
   let response: Response;
 
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    const apiBase = resolveApiBase();
+    response = await fetch(`${apiBase}${path}`, {
       headers: {
         'Content-Type': 'application/json',
+        'x-pos-terminal-id': getTerminalId(),
         ...(init?.headers ?? {}),
       },
       ...init,

@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes } from 'react';
 
 /* ═══════════════════════════════════════════════════════════
    DS BUTTON
@@ -9,7 +9,7 @@ import { useEffect, useId, type ReactNode, type ButtonHTMLAttributes, type Input
 type BtnVariant = 'primary' | 'secondary' | 'ghost' | 'outline' | 'danger' | 'accent';
 type BtnSize = 'xs' | 'sm' | 'md' | 'lg';
 
-const btnBase = 'inline-flex items-center justify-center gap-2 font-medium cursor-pointer border transition-all duration-150 select-none whitespace-nowrap';
+const btnBase = 'inline-flex items-center justify-center gap-2 font-medium cursor-pointer border transition-all duration-150 select-none whitespace-nowrap touch-manipulation';
 
 const btnVariants: Record<BtnVariant, string> = {
   primary:   'text-white border-transparent',
@@ -36,6 +36,7 @@ interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export function Button({ variant = 'primary', size = 'md', children, fullWidth, loading, style, ...rest }: BtnProps) {
+  const minHeight = size === 'xs' ? 32 : size === 'sm' ? 40 : 44;
   const variantStyle: React.CSSProperties =
     variant === 'primary'   ? { background: 'var(--accent)', color: 'var(--accent-fg)' } :
     variant === 'accent'    ? { background: 'var(--accent)', color: 'var(--accent-fg)' } :
@@ -54,6 +55,7 @@ export function Button({ variant = 'primary', size = 'md', children, fullWidth, 
         letterSpacing: 'var(--button-letter-spacing)',
         textTransform: 'var(--button-text-transform)',
         boxShadow: 'var(--button-shadow)',
+        minHeight,
         ...variantStyle,
         ...style,
       }}
@@ -202,7 +204,7 @@ export function Toggle({ checked, onChange, label, size = 'md' }: ToggleProps) {
       role="switch"
       aria-checked={checked}
       aria-label={label}
-      className="inline-flex items-center gap-2 cursor-pointer"
+      className="inline-flex min-h-[44px] items-center gap-2 cursor-pointer touch-manipulation"
       onClick={() => onChange(!checked)}
     >
       <span
@@ -253,9 +255,9 @@ export function Divider({ label }: { label?: string }) {
    DS MODAL OVERLAY
    ═══════════════════════════════════════════════════════════ */
 
-interface ModalProps { open: boolean; onClose: () => void; title?: string; children: ReactNode; width?: number; }
+interface ModalProps { open: boolean; onClose: () => void; title?: string; children: ReactNode; width?: number; overlayStyle?: React.CSSProperties; }
 
-export function Modal({ open, onClose, title, children, width = 480 }: ModalProps) {
+export function Modal({ open, onClose, title, children, width = 480, overlayStyle }: ModalProps) {
   useEffect(() => {
     if (!open) return;
 
@@ -278,9 +280,9 @@ export function Modal({ open, onClose, title, children, width = 480 }: ModalProp
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto p-4"
-      style={{ background: 'var(--bg-overlay)' }}
+      style={{ background: 'var(--bg-overlay)', backdropFilter: 'blur(12px)', ...overlayStyle }}
       onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="flex min-h-full items-start justify-center py-4 sm:items-center">
+      <div className="flex min-h-full items-center justify-center py-8" style={{ paddingTop: 'max(2rem, calc(env(safe-area-inset-top) + 1.5rem))', paddingBottom: 'max(2rem, calc(env(safe-area-inset-bottom) + 1.5rem))' }}>
         <div className="rounded-[20px] border overflow-hidden w-full" style={{ maxWidth: width, maxHeight: 'calc(100vh - 2rem)', background: 'var(--bg-surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow-xl)' }}>
         {title && (
           <div className="flex items-center justify-between px-6 py-4 border-b" style={{ borderColor: 'var(--border)' }}>
@@ -305,19 +307,92 @@ interface SelectProps { options: { value: string; label: string }[]; value: stri
 
 export function Select({ options, value, onChange, label }: SelectProps) {
   const selectId = useId();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const selectedOption = options.find((option) => option.value === value) ?? options[0];
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
 
   return (
-    <div className="flex flex-col gap-1">
+    <div ref={rootRef} className="flex flex-col gap-1 relative">
       {label && <label htmlFor={selectId} className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>{label}</label>}
-      <select
+      <button
         id={selectId}
-        className="rounded-[10px] border px-3 py-2 text-[13px] outline-none appearance-none cursor-pointer"
-        style={{ background: 'var(--bg-input)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
-        value={value}
-        onChange={e => onChange(e.target.value)}
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className="w-full min-h-[44px] rounded-[10px] border px-3 py-2 text-[13px] outline-none cursor-pointer text-left flex items-center justify-between gap-3 transition-all duration-150 hover:brightness-105 touch-manipulation"
+        style={{
+          background: 'var(--bg-input)',
+          borderColor: open ? 'var(--accent)' : 'var(--border)',
+          color: 'var(--text-primary)',
+          boxShadow: open ? '0 0 0 3px var(--accent-subtle)' : 'none',
+        }}
+        onClick={() => setOpen((prev) => !prev)}
       >
-        {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
+        <span className="truncate">{selectedOption?.label ?? 'Selecciona una opción'}</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`flex-shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}>
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-[12px] border"
+          style={{
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--border)',
+            boxShadow: 'var(--shadow-xl)',
+          }}
+        >
+          <div className="max-h-64 overflow-y-auto py-1">
+            {options.map((option) => {
+              const active = option.value === value;
+
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  className="w-full px-3 py-2 text-left text-[13px] transition-colors duration-150"
+                  style={{
+                    background: active ? 'var(--accent)' : 'transparent',
+                    color: active ? 'var(--accent-fg)' : 'var(--text-primary)',
+                  }}
+                  onClick={() => {
+                    onChange(option.value);
+                    setOpen(false);
+                  }}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -49,6 +49,7 @@ export interface LocalUser {
   status: 'active' | 'blocked';
   pinConfigured: boolean;
   shiftLabel?: string;
+  avatarUrl?: string;
 }
 
 export interface LocalRole {
@@ -124,6 +125,8 @@ export interface OperationsEventMessage {
   terminalId?: string;
   tableId?: string;
   orderId?: string;
+  fromStatus?: PosOrderStatus;
+  toStatus?: PosOrderStatus;
 }
 
 export interface TableQrSettings {

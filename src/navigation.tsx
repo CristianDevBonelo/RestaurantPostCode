@@ -30,7 +30,7 @@ const VALID_MOBILE_TABS: MobileTab[] = ['menu', 'tables', 'orders', 'profile'];
 
 const SCREEN_PER_ROLE: Record<OperationalActor, Screen[]> = {
   administrador: ['pos', 'tables', 'kitchen', 'reports', 'settings', 'design-system', 'mobile'],
-  mesero: ['pos', 'tables', 'kitchen', 'mobile'],
+  mesero: ['tables', 'mobile'],
   cocina: ['kitchen'],
   cajero: ['pos', 'tables', 'reports'],
   contador: ['reports'],

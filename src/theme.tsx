@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { fetchDesignTheme, saveDesignTheme, subscribeToThemeEvents } from './theme-api';
+import { useNotifications } from './notifications';
 import type { DesignThemeConfig, ThemeMode, ThemeVars } from './types';
 
 const STORAGE_KEY = 'resto-pos-design-theme';
+const STORAGE_META_KEY = 'resto-pos-design-theme-meta';
 
 const LIGHT_THEME: ThemeVars = {
   '--bg-base': '#F5F3EF',
@@ -217,8 +219,38 @@ function loadStoredTheme(): DesignThemeConfig {
   }
 }
 
+function loadThemeMeta() {
+  if (typeof window === 'undefined') {
+    return { dirty: false };
+  }
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_META_KEY);
+    if (!raw) {
+      return { dirty: false };
+    }
+
+    const parsed = JSON.parse(raw) as { dirty?: unknown };
+    return { dirty: Boolean(parsed?.dirty) };
+  } catch {
+    return { dirty: false };
+  }
+}
+
 function persistTheme(config: DesignThemeConfig) {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+}
+
+function persistThemeMeta(meta: { dirty: boolean }) {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  window.localStorage.setItem(STORAGE_META_KEY, JSON.stringify(meta));
 }
 
 function getErrorMessage(error: unknown) {
@@ -289,11 +321,13 @@ function applyThemeToDocument(mode: ThemeMode, vars: ThemeVars) {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
+  const { notify, notifyResult } = useNotifications();
   const [config, setConfig] = useState<DesignThemeConfig>(() => loadStoredTheme());
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [backendMessage, setBackendMessage] = useState<string | null>(null);
   const [usingFallbackData, setUsingFallbackData] = useState(false);
+  const [hasLocalDraft, setHasLocalDraft] = useState(() => loadThemeMeta().dirty);
 
   useEffect(() => {
     let cancelled = false;
@@ -303,9 +337,20 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       try {
         const persisted = await fetchDesignTheme();
         if (!cancelled) {
-          setConfig(persisted);
-          persistTheme(persisted);
-          setBackendMessage(null);
+          const localDraft = loadStoredTheme();
+          const localMeta = loadThemeMeta();
+          if (localMeta.dirty) {
+            setConfig(localDraft);
+            persistTheme(localDraft);
+            setBackendMessage('Se restauró tu borrador local de tema. Guarda los cambios si quieres llevarlos a SQLite.');
+            setHasLocalDraft(true);
+          } else {
+            setConfig(persisted);
+            persistTheme(persisted);
+            persistThemeMeta({ dirty: false });
+            setBackendMessage(null);
+            setHasLocalDraft(false);
+          }
           setUsingFallbackData(false);
         }
       } catch (error) {
@@ -340,10 +385,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
       void (async () => {
         try {
+          if (loadThemeMeta().dirty) {
+            return;
+          }
+
           const persisted = await fetchDesignTheme();
           setConfig((current) => JSON.stringify(current) === JSON.stringify(persisted) ? current : persisted);
           persistTheme(persisted);
+          persistThemeMeta({ dirty: false });
           setBackendMessage(null);
+          setHasLocalDraft(false);
           setUsingFallbackData(false);
         } catch (error) {
           setBackendMessage(getErrorMessage(error));
@@ -375,7 +426,36 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       backendMessage,
       usingFallbackData,
       setMode: (mode) => {
-        setConfig((prev) => ({ ...prev, mode }));
+        setConfig((prev) => {
+          const nextConfig = { ...prev, mode };
+          persistTheme(nextConfig);
+          persistThemeMeta({ dirty: false });
+          setHasLocalDraft(false);
+          setIsSaving(true);
+
+          void saveDesignTheme(nextConfig)
+            .then((persisted) => {
+              setConfig(persisted);
+              persistTheme(persisted);
+              persistThemeMeta({ dirty: false });
+              setBackendMessage(null);
+              setUsingFallbackData(false);
+              setHasLocalDraft(false);
+              notify('success', 'Modo visual actualizado y sincronizado con SQLite.', { title: 'Tema aplicado' });
+            })
+            .catch((error) => {
+              persistThemeMeta({ dirty: true });
+              const message = getErrorMessage(error);
+              setBackendMessage(message);
+              setHasLocalDraft(true);
+              notify('error', message, { title: 'Error al aplicar tema' });
+            })
+            .finally(() => {
+              setIsSaving(false);
+            });
+
+          return nextConfig;
+        });
       },
       updateVar: (name, value, options) => {
         setConfig((prev) => {
@@ -393,6 +473,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
             nextModeVars['--status-occupied'] = value;
           }
 
+          persistThemeMeta({ dirty: true });
+          setHasLocalDraft(true);
+
           return target === 'dark'
             ? { ...prev, dark: nextModeVars }
             : { ...prev, light: nextModeVars };
@@ -401,13 +484,19 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       resetMode: (mode) => {
         setConfig((prev) => {
           const target = mode ?? prev.mode;
+          persistThemeMeta({ dirty: true });
+          setHasLocalDraft(true);
+          notify('info', `Se restauraron los valores base del modo ${target === 'dark' ? 'oscuro' : 'claro'}. Guarda para persistir el cambio.`, { title: 'Preset restaurado' });
           return target === 'dark'
             ? { ...prev, dark: { ...DARK_THEME } }
             : { ...prev, light: { ...LIGHT_THEME } };
         });
       },
       resetAll: () => {
+        persistThemeMeta({ dirty: true });
+        setHasLocalDraft(true);
         setConfig(DEFAULT_THEME);
+        notify('info', 'Se restauró el sistema de diseño completo. Guarda para persistirlo en SQLite.', { title: 'Tema restaurado' });
       },
       saveTheme: async () => {
         setIsSaving(true);
@@ -415,20 +504,28 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           const persisted = await saveDesignTheme(config);
           setConfig(persisted);
           persistTheme(persisted);
+          persistThemeMeta({ dirty: false });
           setBackendMessage(null);
           setUsingFallbackData(false);
-          return { ok: true, message: 'Cambios del sistema de diseño guardados correctamente.' };
+          setHasLocalDraft(false);
+          const result = { ok: true, message: 'Cambios del sistema de diseño guardados correctamente.' };
+          notifyResult(result, { successTitle: 'Tema guardado' });
+          return result;
         } catch (error) {
           const message = getErrorMessage(error);
           setBackendMessage(message);
           persistTheme(config);
-          return { ok: false, message };
+          persistThemeMeta({ dirty: true });
+          setHasLocalDraft(true);
+          const result = { ok: false, message };
+          notifyResult(result, { errorTitle: 'Error del sistema de diseño' });
+          return result;
         } finally {
           setIsSaving(false);
         }
       },
     };
-  }, [backendMessage, config, isLoading, isSaving, usingFallbackData]);
+  }, [backendMessage, config, hasLocalDraft, isLoading, isSaving, usingFallbackData]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

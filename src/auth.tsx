@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { activateSystem, createLocalRole, createLocalUser, fetchLocalSession, loginLocalSession, logoutLocalSession, updateLocalUser } from './auth-api';
+import { activateSystem, createLocalRole, createLocalUser, fetchLocalSession, loginLocalSession, logoutLocalSession, updateLocalSessionProfile, updateLocalUser } from './auth-api';
+import { useNotifications } from './notifications';
 import type { ActivationStatus, LocalRole, LocalSession, LocalUser, OperationalActor, PermissionKey } from './types';
 
 interface AuthContextValue {
@@ -15,14 +16,16 @@ interface AuthContextValue {
   signIn: (input: { userId: string; pin: string }) => Promise<{ ok: boolean; message: string }>;
   signOut: () => Promise<{ ok: boolean; message: string }>;
   createRole: (input: { name: string; actor: OperationalActor; permissions: PermissionKey[] }) => Promise<{ ok: boolean; message: string }>;
-  createUser: (input: { name: string; email: string; roleId: string; pin: string; shiftLabel?: string }) => Promise<{ ok: boolean; message: string }>;
-  updateUser: (userId: string, input: { name: string; email: string; roleId: string; pin?: string; status: LocalUser['status']; shiftLabel?: string }) => Promise<{ ok: boolean; message: string }>;
+  createUser: (input: { name: string; email: string; roleId: string; pin: string; shiftLabel?: string; avatarUrl?: string }) => Promise<{ ok: boolean; message: string }>;
+  updateUser: (userId: string, input: { name: string; email: string; roleId: string; pin?: string; status: LocalUser['status']; shiftLabel?: string; avatarUrl?: string }) => Promise<{ ok: boolean; message: string }>;
+  updateProfile: (input: { avatarUrl?: string }) => Promise<{ ok: boolean; message: string }>;
   can: (permission: PermissionKey) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const { notifyResult } = useNotifications();
   const [activation, setActivation] = useState<ActivationStatus>({ activated: false });
   const [session, setSession] = useState<LocalSession | null>(null);
   const [users, setUsers] = useState<LocalUser[]>([]);
@@ -85,11 +88,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUsers(payload.users);
         setRoles(payload.roles);
         setBackendMessage(null);
-        return { ok: true, message: payload.message ?? 'Sistema activado.' };
+        const result = { ok: true, message: payload.message ?? 'Sistema activado.' };
+        notifyResult(result, { successTitle: 'Sistema activado' });
+        return result;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'No se pudo activar el sistema local.';
         setBackendMessage(message);
-        return { ok: false, message };
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error de activación' });
+        return result;
       } finally {
         setIsSigningIn(false);
       }
@@ -103,11 +110,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUsers(payload.users);
         setRoles(payload.roles);
         setBackendMessage(null);
-        return { ok: true, message: payload.message ?? 'Sesión iniciada.' };
+        const result = { ok: true, message: payload.message ?? 'Sesión iniciada.' };
+        notifyResult(result, { successTitle: 'Sesión iniciada' });
+        return result;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'No se pudo iniciar sesión local.';
         setBackendMessage(message);
-        return { ok: false, message };
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error de acceso' });
+        return result;
       } finally {
         setIsSigningIn(false);
       }
@@ -120,11 +131,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUsers(payload.users);
         setRoles(payload.roles);
         setBackendMessage(null);
-        return { ok: true, message: payload.message ?? 'Sesión cerrada.' };
+        const result = { ok: true, message: payload.message ?? 'Sesión cerrada.' };
+        notifyResult(result, { successTitle: 'Sesión cerrada' });
+        return result;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'No se pudo cerrar la sesión local.';
         setBackendMessage(message);
-        return { ok: false, message };
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error de sesión' });
+        return result;
       }
     },
     createRole: async (input) => {
@@ -135,11 +150,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUsers(payload.users);
         setRoles(payload.roles);
         setBackendMessage(null);
-        return { ok: true, message: payload.message ?? 'Rol creado.' };
+        const result = { ok: true, message: payload.message ?? 'Rol creado.' };
+        notifyResult(result, { successTitle: 'Rol creado' });
+        return result;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'No se pudo crear el rol.';
         setBackendMessage(message);
-        return { ok: false, message };
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error al crear rol' });
+        return result;
       }
     },
     createUser: async (input) => {
@@ -150,11 +169,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUsers(payload.users);
         setRoles(payload.roles);
         setBackendMessage(null);
-        return { ok: true, message: payload.message ?? 'Usuario creado.' };
+        const result = { ok: true, message: payload.message ?? 'Usuario creado.' };
+        notifyResult(result, { successTitle: 'Usuario creado' });
+        return result;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'No se pudo crear el usuario.';
         setBackendMessage(message);
-        return { ok: false, message };
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error al crear usuario' });
+        return result;
       }
     },
     updateUser: async (userId, input) => {
@@ -165,11 +188,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUsers(payload.users);
         setRoles(payload.roles);
         setBackendMessage(null);
-        return { ok: true, message: payload.message ?? 'Usuario actualizado.' };
+        const result = { ok: true, message: payload.message ?? 'Usuario actualizado.' };
+        notifyResult(result, { successTitle: 'Usuario actualizado' });
+        return result;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'No se pudo actualizar el usuario.';
         setBackendMessage(message);
-        return { ok: false, message };
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error al actualizar usuario' });
+        return result;
+      }
+    },
+    updateProfile: async (input) => {
+      try {
+        const payload = await updateLocalSessionProfile(input);
+        setActivation(payload.activation);
+        setSession(payload.session);
+        setUsers(payload.users);
+        setRoles(payload.roles);
+        setBackendMessage(null);
+        const result = { ok: true, message: payload.message ?? 'Perfil actualizado.' };
+        notifyResult(result, { successTitle: 'Perfil actualizado' });
+        return result;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'No se pudo actualizar el perfil.';
+        setBackendMessage(message);
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error de perfil' });
+        return result;
       }
     },
     can: (permission) => activePermissions.includes(permission),

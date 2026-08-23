@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { Table, TableLocationType, TableStatus } from '../types';
 import { Badge, Button, Card, Input, Modal, Select } from '../components/ui';
-import { IconUsers, IconClock, IconCheck, IconX, IconTable } from '../components/Icons';
+import { IconUsers, IconClock, IconCheck, IconX } from '../components/Icons';
 import { formatCurrency } from '../currency';
 import { useAuth } from '../auth';
 import { useOperations } from '../operations';
+import mesasImage from '../images/mesas.png';
 
 const STATUS_CONFIG: Record<TableStatus, { label: string; bg: string; fg: string; dot: string }> = {
   available: { label: 'Disponible', bg: 'var(--success-bg)', fg: 'var(--success)', dot: 'var(--success)' },
@@ -24,100 +25,67 @@ function TableCard({ table, onClick, selected }: { table: Table; onClick: () => 
   const cfg = STATUS_CONFIG[table.status];
   const elapsed = table.currentOrderOpenedAt ? Math.round((Date.now() - new Date(table.currentOrderOpenedAt).getTime()) / 60000) : 0;
   const displayName = table.name?.trim() || `Mesa ${table.number.toString().padStart(2, '0')}`;
+  const detailLabel = table.status === 'occupied'
+    ? table.currentOrderNumber ? `Pedido #${table.currentOrderNumber}` : 'Servicio activo'
+    : table.status === 'reserved'
+      ? (table.reservedFor || 'Reserva programada')
+      : table.status === 'cleaning'
+        ? 'Preparación de sala'
+        : 'Lista para recibir clientes';
 
   return (
     <button
       onClick={onClick}
-      className="flex min-h-[220px] flex-col gap-4 rounded-[18px] border p-4 text-left transition-all duration-150 hover:brightness-105 active:scale-[0.98]"
+      className="flex min-h-[220px] flex-col gap-4 rounded-[22px] border p-4 text-left transition-all duration-150 hover:brightness-105 active:scale-[0.98]"
       style={{
-        background: selected ? 'linear-gradient(180deg, rgba(255,255,255,0.04) 0%, rgba(255,255,255,0.02) 100%)' : 'var(--bg-card)',
+        background: selected ? 'linear-gradient(180deg, color-mix(in srgb, var(--accent-subtle) 72%, var(--bg-surface) 28%) 0%, var(--bg-card) 100%)' : 'var(--bg-card)',
         borderColor: selected ? 'var(--accent)' : 'var(--border)',
         boxShadow: selected ? '0 0 0 1px var(--accent-subtle)' : 'none',
       }}
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-[12px]" style={{ background: 'var(--bg-surface)', color: 'var(--accent)' }}>
-              <IconTable size={16} />
-            </div>
-            <div className="min-w-0">
-              <p className="truncate text-[22px] font-bold leading-none" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>
-                {displayName}
-              </p>
-              <p className="mt-1 text-[11px] font-medium uppercase tracking-[0.14em]" style={{ color: 'var(--text-muted)' }}>
-                {LOCATION_LABELS[table.locationType]} · #{table.number.toString().padStart(2, '0')}
-              </p>
-            </div>
-          </div>
-        </div>
+        <p className="text-[11px] font-medium uppercase tracking-[0.16em]" style={{ color: selected ? 'var(--accent)' : 'var(--text-muted)' }}>
+          {LOCATION_LABELS[table.locationType]} · #{table.number.toString().padStart(2, '0')}
+        </p>
         <Badge variant={table.status === 'available' ? 'success' : table.status === 'occupied' ? 'warning' : table.status === 'reserved' ? 'info' : 'muted'}>
           {cfg.label}
         </Badge>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px]" style={{ background: 'var(--bg-surface)', color: 'var(--text-secondary)' }}>
+      <div className="flex flex-1 flex-col items-center justify-center rounded-[20px] border px-4 py-5 text-center" style={{ borderColor: 'var(--border)', background: 'linear-gradient(180deg, rgba(255,255,255,0.48) 0%, rgba(237,234,228,0.9) 100%)' }}>
+        <div className="flex h-24 w-24 items-center justify-center rounded-[30px] border p-2" style={{ borderColor: selected ? 'var(--accent)' : 'var(--border)', background: 'var(--bg-surface)', boxShadow: 'var(--shadow-sm)' }}>
+          <img src={mesasImage} alt="Mesa" className="h-full w-full object-contain" />
+        </div>
+        <p className="mt-4 text-[24px] font-bold leading-none" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>
+          {displayName}
+        </p>
+        <p className="mt-2 text-[12px] leading-relaxed" style={{ color: table.status === 'available' ? 'var(--success)' : table.status === 'occupied' ? 'var(--warning)' : table.status === 'reserved' ? 'var(--info)' : 'var(--text-secondary)' }}>
+          {detailLabel}
+        </p>
+        <p className="mt-3 text-[11px] font-medium uppercase tracking-[0.14em]" style={{ color: selected ? 'var(--accent)' : 'var(--text-muted)' }}>
+          Toca para abrir la edición de la mesa
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 text-[11px]">
+        <div className="inline-flex items-center justify-center gap-1.5 rounded-[12px] px-2.5 py-2" style={{ background: 'var(--bg-surface)', color: 'var(--text-secondary)' }}>
           <IconUsers size={11} />
           {table.seats} puestos
         </div>
-        {typeof table.activeAccountCount === 'number' && table.activeAccountCount > 0 && (
-          <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px]" style={{ background: 'var(--bg-surface)', color: 'var(--text-secondary)' }}>
-            {table.activeAccountCount} cuenta{table.activeAccountCount === 1 ? '' : 's'} activa{table.activeAccountCount === 1 ? '' : 's'}
-          </div>
-        )}
-      </div>
-
-      <div className="flex-1 rounded-[14px] border px-3.5 py-3.5" style={{ borderColor: 'var(--border)', background: 'rgba(255,255,255,0.02)' }}>
-        {table.status === 'occupied' && table.orderId && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[11px] uppercase tracking-[0.14em]" style={{ color: 'var(--text-muted)' }}>Pedido activo</p>
-                <p className="mt-1 text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  #{table.currentOrderNumber ?? '--'}
-                </p>
-              </div>
-              <span className="text-[15px] font-semibold" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
-                {formatCurrency(table.currentOrderTotal ?? 0)}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-              <span>Mesero:</span>
-              <span className="font-medium" style={{ color: 'var(--text-primary)' }}>{table.waiter || 'Sin asignar'}</span>
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+        <div className="inline-flex items-center justify-center gap-1.5 rounded-[12px] px-2.5 py-2" style={{ background: 'var(--bg-surface)', color: 'var(--text-secondary)' }}>
+          {table.status === 'occupied' ? (
+            <>
               <IconClock size={11} style={{ color: 'var(--text-muted)' } as React.CSSProperties} />
-              <span>{elapsed > 0 ? `En servicio hace ${elapsed} min` : 'Servicio iniciado recientemente'}</span>
-            </div>
-          </div>
-        )}
-        {table.status === 'reserved' && (
-          <div className="space-y-2">
-            <p className="text-[11px] uppercase tracking-[0.14em]" style={{ color: 'var(--text-muted)' }}>Reserva programada</p>
-            <p className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>{table.reservedFor || 'Cliente pendiente'}</p>
-            <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{table.reservedAt || 'Hora por confirmar'}</p>
-          </div>
-        )}
-        {table.status === 'cleaning' && (
-          <div className="space-y-2">
-            <p className="text-[11px] uppercase tracking-[0.14em]" style={{ color: 'var(--text-muted)' }}>Preparación de sala</p>
-            <p className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>La mesa está fuera de servicio mientras se acondiciona para el siguiente turno.</p>
-          </div>
-        )}
-        {table.status === 'available' && (
-          <div className="space-y-2">
-            <p className="text-[11px] uppercase tracking-[0.14em]" style={{ color: 'var(--text-muted)' }}>Lista para asignar</p>
-            <p className="text-[13px]" style={{ color: 'var(--success)' }}>Disponible para recibir clientes y abrir servicio inmediato.</p>
-          </div>
-        )}
-      </div>
-
-      <div className="flex items-center justify-between gap-3 text-[11px]">
-        <span style={{ color: selected ? 'var(--accent)' : 'var(--text-muted)' }}>
-          {selected ? 'Mesa seleccionada' : 'Toca para gestionar'}
-        </span>
-        <span style={{ color: 'var(--text-secondary)' }}>{cfg.label}</span>
+              {elapsed > 0 ? `${elapsed} min` : 'Ahora'}
+            </>
+          ) : typeof table.activeAccountCount === 'number' && table.activeAccountCount > 0 ? (
+            <>
+              {table.activeAccountCount} cuenta{table.activeAccountCount === 1 ? '' : 's'}
+            </>
+          ) : (
+            <>{cfg.label}</>
+          )}
+        </div>
       </div>
     </button>
   );
@@ -355,7 +323,7 @@ export default function TablesScreen() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+      <div className="app-scroll flex-1 px-4 py-4 sm:px-6 sm:py-5">
         <div className="mb-4 grid gap-3 xl:grid-cols-[1.15fr_0.85fr]">
           <Card>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -526,9 +494,10 @@ export default function TablesScreen() {
               </Button>
 
               {selectedOrder ? (
-                <Button variant="danger" onClick={closeSelectedOrder} disabled={isSyncing || !can('order.close')}>
-                  Cerrar pedido y liberar
-                </Button>
+                <div className="rounded-[12px] border px-3 py-3" style={{ borderColor: 'var(--warning)', background: 'var(--warning-bg)' }}>
+                  <p className="text-[12px] font-semibold" style={{ color: 'var(--warning)' }}>Cierre manual deshabilitado</p>
+                  <p className="text-[11px] mt-1" style={{ color: 'var(--warning)' }}>El pedido se libera automáticamente al completar el cobro cuando ya fue entregado.</p>
+                </div>
               ) : selected.status !== 'available' && (
                 <Button variant="ghost" onClick={() => updateStatus(selected.id, 'available')} style={{ borderColor: 'var(--border)', border: '1px solid' }} disabled={isSyncing || !can('table.status')}>
                   <IconCheck size={14} /> Marcar disponible

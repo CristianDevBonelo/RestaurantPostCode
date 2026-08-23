@@ -1,4 +1,6 @@
 import type { OperationalSettings } from './types';
+import { resolveApiBase } from './api-base';
+import { getTerminalId } from './terminal-id';
 
 class OperationalSettingsApiError extends Error {
   constructor(message: string) {
@@ -7,28 +9,15 @@ class OperationalSettingsApiError extends Error {
   }
 }
 
-function resolveApiBase() {
-  if (typeof window === 'undefined') {
-    return 'http://127.0.0.1:3456/api';
-  }
-
-  const envBase = import.meta.env.VITE_MENU_API_URL;
-  if (typeof envBase === 'string' && envBase.trim()) {
-    return envBase.replace(/\/$/, '');
-  }
-
-  return 'http://127.0.0.1:3456/api';
-}
-
-const API_BASE = resolveApiBase();
-
 async function request<T>(path: string, actionLabel: string, init?: RequestInit): Promise<T> {
   let response: Response;
 
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    const apiBase = resolveApiBase();
+    response = await fetch(`${apiBase}${path}`, {
       headers: {
         'Content-Type': 'application/json',
+        'x-pos-terminal-id': getTerminalId(),
         ...(init?.headers ?? {}),
       },
       ...init,

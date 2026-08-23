@@ -474,18 +474,18 @@ export default function DesignSystemScreen() {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto" style={{ background: 'var(--bg-base)' }}>
-      <div className="max-w-5xl mx-auto px-8 py-8 space-y-12">
+    <div className="app-scroll flex-1" style={{ background: 'var(--bg-base)' }}>
+      <div className="mx-auto max-w-5xl space-y-10 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
         {/* Hero */}
-        <div className="text-center py-8">
+        <div className="py-4 text-center sm:py-6 lg:py-8">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-semibold uppercase tracking-widest mb-4 border"
             style={{ background: 'var(--accent-subtle)', color: 'var(--accent)', borderColor: 'var(--accent)' }}>
             Sistema de Diseño v1.0
           </div>
-          <h1 className="text-[42px] font-black leading-tight mb-3" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>
+          <h1 className="mb-3 text-[28px] font-black leading-tight sm:text-[34px] lg:text-[42px]" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>
             Sistema de Diseño POS
           </h1>
-          <p className="text-[16px] max-w-xl mx-auto" style={{ color: 'var(--text-secondary)' }}>
+          <p className="mx-auto max-w-xl text-[14px] sm:text-[15px] lg:text-[16px]" style={{ color: 'var(--text-secondary)' }}>
             Tokens, tipografía, componentes y retícula: una base unificada para la experiencia POS del restaurante en modos claro y oscuro.
           </p>
         </div>
@@ -743,7 +743,7 @@ export default function DesignSystemScreen() {
         </Section>
 
         <Section title="Playground funcional">
-          <div className="grid gap-4" style={{ gridTemplateColumns: 'minmax(320px, 1.2fr) minmax(280px, 0.8fr)' }}>
+          <div className="grid gap-4 xl:grid-cols-[minmax(320px,1.2fr)_minmax(280px,0.8fr)]">
             <Card>
               <div className="space-y-4">
                 <div>
@@ -813,7 +813,7 @@ export default function DesignSystemScreen() {
 
                 <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
                   <Toggle checked={toggleA} onChange={setToggleA} label="Notificaciones activas" />
-                  <Toggle checked={toggleB} onChange={setToggleB} label="Impresión automática" size="sm" />
+                    <Toggle checked={toggleB} onChange={setToggleB} label="Ticket térmico automático" size="sm" />
                 </div>
 
                 <div className="flex flex-wrap gap-2">
@@ -850,7 +850,7 @@ export default function DesignSystemScreen() {
                   <div className="space-y-2 text-[13px]" style={{ color: 'var(--text-secondary)' }}>
                     <p>Cantidad configurada: <strong style={{ color: 'var(--text-primary)' }}>{playgroundCantidad || '0'}</strong></p>
                     <p>Notificaciones: <strong style={{ color: 'var(--text-primary)' }}>{toggleA ? 'activas' : 'apagadas'}</strong></p>
-                    <p>Impresión automática: <strong style={{ color: 'var(--text-primary)' }}>{toggleB ? 'activa' : 'apagada'}</strong></p>
+                    <p>Ticket térmico automático: <strong style={{ color: 'var(--text-primary)' }}>{toggleB ? 'activo' : 'apagado'}</strong></p>
                   </div>
                   <div className="rounded-[12px] border p-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
                     <p className="text-[11px] font-semibold uppercase tracking-widest mb-1" style={{ color: 'var(--text-muted)' }}>Salida de eventos</p>
@@ -890,12 +890,12 @@ export default function DesignSystemScreen() {
 
         {/* TOGGLES & AVATARS */}
         <Section title="Controles">
-          <div className="grid gap-4" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          <div className="grid gap-4 lg:grid-cols-2">
             <Card>
               <p className="text-[11px] font-semibold uppercase tracking-widest mb-4" style={{ color: 'var(--text-muted)' }}>Interruptores</p>
               <div className="space-y-4">
                 <Toggle checked={toggleA} onChange={setToggleA} label="Notificaciones activas" />
-                <Toggle checked={toggleB} onChange={setToggleB} label="Impresión automática de recibos" size="sm" />
+                <Toggle checked={toggleB} onChange={setToggleB} label="Impresión automática en ticket térmico" size="sm" />
               </div>
             </Card>
             <Card>

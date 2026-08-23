@@ -1,5 +1,6 @@
 import { getTerminalId } from './terminal-id';
 import type { MenuCategory, MenuItem, PosOrder, ServiceAlert, Table } from './types';
+import { resolveApiBase } from './api-base';
 
 class WaiterApiError extends Error {
   constructor(message: string) {
@@ -34,10 +35,7 @@ export interface WaiterKitchenSummary {
   deliveredCount: number;
 }
 
-export interface WaiterAlert extends Omit<ServiceAlert, 'type' | 'source'> {
-  type: ServiceAlert['type'] | 'kitchen-ready';
-  source: ServiceAlert['source'] | 'kitchen';
-}
+export interface WaiterAlert extends ServiceAlert {}
 
 export interface WaiterTable extends Table {
   activeAlerts?: WaiterAlert[];
@@ -115,26 +113,12 @@ export interface WaiterSplitResult {
   accounts: PosOrder[];
 }
 
-function resolveApiBase() {
-  if (typeof window === 'undefined') {
-    return 'http://127.0.0.1:3456/api';
-  }
-
-  const envBase = import.meta.env.VITE_MENU_API_URL;
-  if (typeof envBase === 'string' && envBase.trim()) {
-    return envBase.replace(/\/$/, '');
-  }
-
-  return 'http://127.0.0.1:3456/api';
-}
-
-const API_BASE = resolveApiBase();
-
 async function request<T>(path: string, actionLabel: string, init?: RequestInit): Promise<T> {
   let response: Response;
 
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    const apiBase = resolveApiBase();
+    response = await fetch(`${apiBase}${path}`, {
       headers: {
         'Content-Type': 'application/json',
         'x-pos-terminal-id': getTerminalId(),
@@ -218,13 +202,19 @@ export async function splitWaiterOrder(orderId: string, input: WaiterSplitInput)
 }
 
 export async function requestWaiterBilling(orderId: string) {
-  return request<{ message?: string }>(`/waiter/orders/${orderId}/request-billing`, 'solicitar cobro o cuenta para el pedido', {
+  return request<{ message?: string }>(`/waiter/orders/${orderId}/request-billing`, 'solicitar cobro para el pedido', {
     method: 'POST',
   });
 }
 
 export async function sendWaiterOrderToKitchen(orderId: string) {
   return request<WaiterOrderResponseBody>(`/waiter/orders/${orderId}/send-to-kitchen`, 'enviar el pedido a cocina', {
+    method: 'POST',
+  });
+}
+
+export async function markWaiterOrderServed(orderId: string) {
+  return request<WaiterOrderResponseBody>(`/waiter/orders/${orderId}/mark-served`, 'marcar el pedido como entregado en mesa', {
     method: 'POST',
   });
 }

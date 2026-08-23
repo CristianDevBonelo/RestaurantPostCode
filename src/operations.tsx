@@ -26,8 +26,45 @@ import {
   updateOrderGuests,
   updateOrderItemQuantity,
 } from './operations-api';
+import { useNotifications } from './notifications';
 import { getTerminalId, resolveTerminalStorageKey } from './terminal-id';
+import { primeMobileAudio, triggerMobileAlertFeedback } from './mobile-alerts';
+import { resolveOperationalFeedback } from './operations-feedback';
+import { useAuth } from './auth';
 import type { OperationsEventMessage, PosOrder, PosOrderItem, QrEntryMode, ServiceAlert, Table, TableLocationType, TableQrConfiguration, TableStatus } from './types';
+
+function getOperationsSelectionStorageKey() {
+  return `resto-pos-selection:${resolveTerminalStorageKey()}`;
+}
+
+function loadStoredOperationsSelection() {
+  if (typeof window === 'undefined') {
+    return { tableId: null as string | null, accountId: null as string | null };
+  }
+
+  try {
+    const raw = window.localStorage.getItem(getOperationsSelectionStorageKey());
+    if (!raw) {
+      return { tableId: null as string | null, accountId: null as string | null };
+    }
+
+    const parsed = JSON.parse(raw) as { tableId?: unknown; accountId?: unknown };
+    return {
+      tableId: typeof parsed?.tableId === 'string' && parsed.tableId.trim() ? parsed.tableId : null,
+      accountId: typeof parsed?.accountId === 'string' && parsed.accountId.trim() ? parsed.accountId : null,
+    };
+  } catch {
+    return { tableId: null as string | null, accountId: null as string | null };
+  }
+}
+
+function persistOperationsSelection(tableId: string | null, accountId: string | null) {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  window.localStorage.setItem(getOperationsSelectionStorageKey(), JSON.stringify({ tableId, accountId }));
+}
 
 interface OperationsContextValue {
   tables: Table[];
@@ -60,7 +97,7 @@ interface OperationsContextValue {
   addItemToTableOrder: (tableId: string, menuItemId: string) => Promise<{ ok: boolean; message: string }>;
   createNewAccountForActiveOrder: () => Promise<{ ok: boolean; message: string; orderId?: string }>;
   applyDiscountToActiveOrder: (input: { discountCode?: string; discountType: 'percent' | 'fixed'; discountValue: number }) => Promise<{ ok: boolean; message: string }>;
-  settleActiveOrderPayment: () => Promise<{ ok: boolean; message: string }>;
+  settleActiveOrderPayment: () => Promise<{ ok: boolean; message: string; order?: PosOrder }>;
   changeActiveOrderItemQuantity: (itemId: string, delta: number) => Promise<{ ok: boolean; message: string }>;
   removeItemFromActiveOrder: (itemId: string) => Promise<{ ok: boolean; message: string }>;
   setActiveOrderGuests: (guests: number) => Promise<{ ok: boolean; message: string }>;
@@ -150,22 +187,31 @@ function resolveOperationsClient() {
 export function OperationsProvider({ children }: { children: ReactNode }) {
   const clientId = resolveOperationsClient();
   const terminalId = getTerminalId();
+  const { session, can } = useAuth();
+  const { notify, notifyResult } = useNotifications();
+  const canLoadQrTables = Boolean(session && can('settings.manage'));
+  const initialSelection = loadStoredOperationsSelection();
   const [tables, setTables] = useState<Table[]>(FALLBACK_TABLES);
   const [activeOrders, setActiveOrders] = useState<PosOrder[]>(Array.from(FALLBACK_ORDERS.values()).filter((order) => order.status !== 'closed'));
   const [visibleAccounts, setVisibleAccounts] = useState<PosOrder[]>([]);
-  const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(initialSelection.tableId);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(initialSelection.accountId);
   const [activeOrder, setActiveOrder] = useState<PosOrder | null>(null);
   const [databasePath, setDatabasePath] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [backendMessage, setBackendMessage] = useState<string | null>(null);
   const [usingFallbackData, setUsingFallbackData] = useState(false);
+  const [hasLoadedRealData, setHasLoadedRealData] = useState(false);
   const [qrTables, setQrTables] = useState<TableQrConfiguration[]>([]);
   const [serviceAlerts, setServiceAlerts] = useState<ServiceAlert[]>([]);
 
   const selectedTable = useMemo(() => tables.find((table) => table.id === selectedTableId) ?? null, [selectedTableId, tables]);
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8443';
+
+  useEffect(() => {
+    persistOperationsSelection(selectedTableId, selectedAccountId);
+  }, [selectedAccountId, selectedTableId]);
 
   const loadTables = async () => {
     const response = await fetchTables();
@@ -173,6 +219,7 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
     setDatabasePath(response.storage?.databasePath ?? null);
     setBackendMessage(null);
     setUsingFallbackData(false);
+    setHasLoadedRealData(true);
   };
 
   const loadKitchenOrders = async () => {
@@ -192,6 +239,19 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       settings: entry.settings,
       publicUrl: `${currentOrigin}/${entry.publicPath}`,
     })));
+  };
+
+  const loadOptionalQrTables = async () => {
+    if (!canLoadQrTables) {
+      setQrTables([]);
+      return;
+    }
+
+    try {
+      await loadQrTables();
+    } catch {
+      setQrTables([]);
+    }
   };
 
   const loadServiceAlerts = async () => {
@@ -242,23 +302,25 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
     try {
       await loadTables();
       await loadKitchenOrders();
-      await loadQrTables();
+      await loadOptionalQrTables();
       await loadServiceAlerts();
       await loadActiveOrder(selectedTableId);
     } catch (error) {
-      setTables(FALLBACK_TABLES);
-      setActiveOrders(Array.from(FALLBACK_ORDERS.values()).filter((order) => order.status !== 'closed'));
-      setDatabasePath(null);
-      setUsingFallbackData(true);
-      setQrTables([]);
-      setServiceAlerts([]);
+      if (!hasLoadedRealData) {
+        setTables(FALLBACK_TABLES);
+        setActiveOrders(Array.from(FALLBACK_ORDERS.values()).filter((order) => order.status !== 'closed'));
+        setDatabasePath(null);
+        setUsingFallbackData(true);
+        setQrTables([]);
+        setServiceAlerts([]);
+      }
       setBackendMessage(getErrorMessage(error));
-      if (selectedTableId) {
+      if (!hasLoadedRealData && selectedTableId) {
         const fallbackTable = FALLBACK_TABLES.find((table) => table.id === selectedTableId);
         const fallbackOrder = fallbackTable?.orderId ? FALLBACK_ORDERS.get(fallbackTable.orderId) ?? null : null;
         setVisibleAccounts(fallbackOrder ? [fallbackOrder] : []);
         setActiveOrder(fallbackOrder);
-      } else {
+      } else if (!hasLoadedRealData) {
         setVisibleAccounts([]);
         setActiveOrder(null);
       }
@@ -279,8 +341,10 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
         tasks.push(loadKitchenOrders());
       }
 
-      if (scopes.includes('public-qr')) {
-        tasks.push(loadQrTables());
+      if (scopes.includes('public-qr') && canLoadQrTables) {
+        tasks.push(loadOptionalQrTables());
+      } else if (scopes.includes('public-qr')) {
+        setQrTables([]);
       }
 
       if (scopes.includes('alerts') || scopes.includes('waiter')) {
@@ -312,16 +376,22 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       try {
         await loadTables();
         await loadKitchenOrders();
-        await loadQrTables();
+        if (canLoadQrTables) {
+          await loadOptionalQrTables();
+        } else if (!cancelled) {
+          setQrTables([]);
+        }
         await loadServiceAlerts();
       } catch (error) {
         if (!cancelled) {
-          setTables(FALLBACK_TABLES);
-          setActiveOrders(Array.from(FALLBACK_ORDERS.values()).filter((order) => order.status !== 'closed'));
-          setUsingFallbackData(true);
-          setDatabasePath(null);
-          setQrTables([]);
-          setServiceAlerts([]);
+          if (!hasLoadedRealData) {
+            setTables(FALLBACK_TABLES);
+            setActiveOrders(Array.from(FALLBACK_ORDERS.values()).filter((order) => order.status !== 'closed'));
+            setUsingFallbackData(true);
+            setDatabasePath(null);
+            setQrTables([]);
+            setServiceAlerts([]);
+          }
           setBackendMessage(getErrorMessage(error));
         }
       } finally {
@@ -336,7 +406,20 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canLoadQrTables, session?.id]);
+
+  useEffect(() => {
+    if (!selectedTableId) {
+      return;
+    }
+
+    if (!tables.some((table) => table.id === selectedTableId)) {
+      setSelectedTableId(null);
+      setSelectedAccountId(null);
+      setVisibleAccounts([]);
+      setActiveOrder(null);
+    }
+  }, [selectedTableId, tables]);
 
   useEffect(() => {
     let cancelled = false;
@@ -353,10 +436,12 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         if (!cancelled) {
           setBackendMessage(getErrorMessage(error));
-          const fallbackTable = FALLBACK_TABLES.find((table) => table.id === selectedTableId);
-          const fallbackOrder = fallbackTable?.orderId ? FALLBACK_ORDERS.get(fallbackTable.orderId) ?? null : null;
-          setVisibleAccounts(fallbackOrder ? [fallbackOrder] : []);
-          setActiveOrder(fallbackOrder);
+          if (!hasLoadedRealData) {
+            const fallbackTable = FALLBACK_TABLES.find((table) => table.id === selectedTableId);
+            const fallbackOrder = fallbackTable?.orderId ? FALLBACK_ORDERS.get(fallbackTable.orderId) ?? null : null;
+            setVisibleAccounts(fallbackOrder ? [fallbackOrder] : []);
+            setActiveOrder(fallbackOrder);
+          }
         }
       }
     };
@@ -366,7 +451,28 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [selectedTableId, usingFallbackData]);
+  }, [hasLoadedRealData, selectedTableId, usingFallbackData]);
+
+  useEffect(() => {
+    if (!selectedAccountId) {
+      return;
+    }
+
+    if (visibleAccounts.length === 0) {
+      setSelectedAccountId(null);
+      return;
+    }
+
+    if (!visibleAccounts.some((order) => order.id === selectedAccountId)) {
+      const fallbackAccount = visibleAccounts[0] ?? null;
+      setSelectedAccountId(fallbackAccount?.id ?? null);
+      setActiveOrder(fallbackAccount);
+    }
+  }, [selectedAccountId, visibleAccounts]);
+
+  useEffect(() => {
+    return primeMobileAudio();
+  }, []);
 
   useEffect(() => {
     if (usingFallbackData) {
@@ -374,6 +480,17 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
     }
 
     const source = subscribeToOperationsEvents((event) => {
+      if (session && event.terminalId !== session.terminalId) {
+        const feedback = resolveOperationalFeedback(event, session.user.actor);
+        if (feedback) {
+          notify('info', feedback.message, {
+            title: feedback.title,
+            duration: 4200,
+          });
+          void triggerMobileAlertFeedback(feedback.tone);
+        }
+      }
+
       void refreshByScopes(event);
     }, {
       client: clientId,
@@ -387,17 +504,23 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
     return () => {
       source.close();
     };
-  }, [clientId, selectedTableId, terminalId, usingFallbackData]);
+  }, [clientId, notify, selectedTableId, session, terminalId, usingFallbackData]);
 
-  const runMutation = async (operation: () => Promise<void>) => {
+  const runMutation = async (operation: () => Promise<string | undefined>, options?: { successTitle?: string; errorTitle?: string; fallbackMessage?: string }) => {
     setIsSyncing(true);
     try {
-      await operation();
-      return { ok: true, message: 'Operación completada correctamente.' };
+      const message = (await operation()) ?? options?.fallbackMessage ?? 'Operación completada correctamente.';
+      const result = { ok: true, message };
+      await triggerMobileAlertFeedback('confirmation');
+      notifyResult(result, { successTitle: options?.successTitle ?? 'Operación completada' });
+      return result;
     } catch (error) {
       const message = getErrorMessage(error);
       setBackendMessage(message);
-      return { ok: false, message };
+      const result = { ok: false, message };
+      await triggerMobileAlertFeedback('incoming');
+      notifyResult(result, { errorTitle: options?.errorTitle ?? 'Error operativo' });
+      return result;
     } finally {
       setIsSyncing(false);
     }
@@ -435,12 +558,14 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
         publicUrl: `${currentOrigin}/${entry.publicPath}`,
       })));
       setBackendMessage(null);
-    }),
+      return response.message;
+    }, { successTitle: 'QR actualizado', errorTitle: 'Error QR' }),
     resolveAlert: async (alertId) => runMutation(async () => {
       const response = await resolveServiceAlert(alertId);
       setServiceAlerts(response.alerts);
       setBackendMessage(null);
-    }),
+      return response.message;
+    }, { successTitle: 'Alerta resuelta', errorTitle: 'Error de alerta' }),
     createTableRecord: async (input) => {
       setIsSyncing(true);
       try {
@@ -448,17 +573,21 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
         await loadTables();
         setSelectedTableId(response.table.id);
         setBackendMessage(null);
-        return { ok: true, message: response.message ?? 'Mesa creada correctamente.', tableId: response.table.id };
+        const result = { ok: true, message: response.message ?? 'Mesa creada correctamente.', tableId: response.table.id };
+        notifyResult(result, { successTitle: 'Mesa creada' });
+        return result;
       } catch (error) {
         const message = getErrorMessage(error);
         setBackendMessage(message);
-        return { ok: false, message };
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error al crear mesa' });
+        return result;
       } finally {
         setIsSyncing(false);
       }
     },
     deleteTableRecord: async (tableId) => runMutation(async () => {
-      await deleteTable(tableId);
+      const response = await deleteTable(tableId);
       await loadTables();
       await loadKitchenOrders();
       if (selectedTableId === tableId) {
@@ -468,12 +597,14 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
         setActiveOrder(null);
       }
       setBackendMessage(null);
-    }),
+      return response.message;
+    }, { successTitle: 'Mesa eliminada', errorTitle: 'Error al eliminar mesa' }),
     reorderTableLayout: async (orderedIds) => runMutation(async () => {
-      await reorderTables(orderedIds);
+      const response = await reorderTables(orderedIds);
       await loadTables();
       setBackendMessage(null);
-    }),
+      return response.message;
+    }, { successTitle: 'Plano actualizado', errorTitle: 'Error al reordenar mesas', fallbackMessage: 'Orden de mesas actualizado.' }),
     updateTableDetails: async (tableId, input) => runMutation(async () => {
       const response = await updateTable(tableId, input);
       await loadTables();
@@ -483,7 +614,8 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
         setSelectedAccountId(response.order?.id ?? null);
       }
       setBackendMessage(null);
-    }),
+      return response.message;
+    }, { successTitle: 'Mesa actualizada', errorTitle: 'Error al actualizar mesa' }),
     closeTableOrder: async (tableId) => runMutation(async () => {
       const response = await closeOrderForTable(tableId);
       await loadTables();
@@ -494,7 +626,8 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
         setActiveOrder(response.order);
       }
       setBackendMessage(null);
-    }),
+      return response.message;
+    }, { successTitle: 'Mesa liberada', errorTitle: 'Error al cerrar pedido' }),
     openTableService: async (tableId) => runMutation(async () => {
       const table = tables.find((entry) => entry.id === tableId) ?? null;
       const waiter = table?.waiter?.trim() ? table.waiter.trim() : undefined;
@@ -506,16 +639,18 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       setActiveOrder(response.order);
       setSelectedAccountId(response.order?.id ?? null);
       setBackendMessage(null);
-    }),
+      return response.message;
+    }, { successTitle: 'Servicio abierto', errorTitle: 'Error al abrir mesa' }),
     changeTableStatus: async (tableId, status) => runMutation(async () => {
-      await setTableStatus(tableId, status);
+      const response = await setTableStatus(tableId, status);
       await loadTables();
       await loadKitchenOrders();
       if (selectedTableId === tableId) {
         await loadActiveOrder(tableId);
       }
       setBackendMessage(null);
-    }),
+      return response.message;
+    }, { successTitle: 'Estado de mesa actualizado', errorTitle: 'Error de estado de mesa' }),
     changeOrderStatus: async (orderId, status) => runMutation(async () => {
       const response = await updateOrderStatus(orderId, status);
       await loadTables();
@@ -527,21 +662,17 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
         await loadAccountsForTable(response.order.tableId);
       }
       setBackendMessage(null);
-    }),
+      return response.message;
+    }, { successTitle: 'Estado de pedido actualizado', errorTitle: 'Error en pedido' }),
     addItemToActiveOrder: async (menuItemId) => runMutation(async () => {
       if (!selectedTableId) {
         throw new Error('Selecciona primero una mesa desde el módulo Mesas para poder agregar productos.');
       }
 
-      let workingOrder = activeOrder;
-      if (!workingOrder) {
-        const waiter = selectedTable?.waiter?.trim() ? selectedTable.waiter.trim() : undefined;
-        const openResponse = await openOrderForTable(selectedTableId, { waiter, guests: 4 });
-        workingOrder = openResponse.order;
-      }
+      const workingOrder = activeOrder;
 
       if (!workingOrder) {
-        throw new Error('No fue posible obtener el pedido activo de la mesa seleccionada.');
+        throw new Error('Antes de cargar productos debes seleccionar la mesa y abrir o confirmar el pedido desde la interfaz de mesas o desde el selector del POS.');
       }
 
       const response = await addItemToOrder(workingOrder.id, menuItemId);
@@ -553,7 +684,8 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       }
       setSelectedAccountId(response.order.id);
       setBackendMessage(null);
-    }),
+      return response.message;
+    }, { successTitle: 'Producto agregado', errorTitle: 'Error al agregar producto' }),
     addItemToTableOrder: async (tableId, menuItemId) => runMutation(async () => {
       const targetTable = tables.find((entry) => entry.id === tableId) ?? null;
       if (!targetTable) {
@@ -574,10 +706,13 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       setActiveOrder(itemResponse.order);
       setSelectedAccountId(itemResponse.order.id);
       setBackendMessage(null);
-    }),
+      return itemResponse.message ?? orderResponse.message;
+    }, { successTitle: 'Pedido iniciado', errorTitle: 'Error al crear pedido' }),
     createNewAccountForActiveOrder: async () => {
       if (!activeOrder) {
-        return { ok: false, message: 'No hay un pedido activo para abrir una nueva cuenta.' };
+        const result = { ok: false, message: 'No hay un pedido activo para abrir una nueva cuenta.' };
+        notifyResult(result, { errorTitle: 'Cuenta no disponible' });
+        return result;
       }
 
       setIsSyncing(true);
@@ -592,11 +727,15 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
         setActiveOrder(response.order);
         setSelectedAccountId(response.order.id);
         setBackendMessage(null);
-        return { ok: true, message: response.message ?? 'Nueva cuenta creada correctamente.', orderId: response.order.id };
+        const result = { ok: true, message: response.message ?? 'Nueva cuenta creada correctamente.', orderId: response.order.id };
+        notifyResult(result, { successTitle: 'Cuenta creada' });
+        return result;
       } catch (error) {
         const message = getErrorMessage(error);
         setBackendMessage(message);
-        return { ok: false, message };
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error al crear cuenta' });
+        return result;
       } finally {
         setIsSyncing(false);
       }
@@ -623,7 +762,8 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
         await loadAccountsForTable(response.order.tableId);
       }
       setBackendMessage(null);
-    }),
+      return nextQuantity === 0 ? 'Producto retirado de la cuenta.' : 'Cantidad del producto actualizada.';
+    }, { successTitle: 'Cuenta actualizada', errorTitle: 'Error en producto' }),
     removeItemFromActiveOrder: async (itemId) => runMutation(async () => {
       if (!activeOrder) {
         throw new Error('No hay un pedido activo para modificar.');
@@ -636,7 +776,8 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
         await loadAccountsForTable(response.order.tableId);
       }
       setBackendMessage(null);
-    }),
+      return response.message ?? 'Producto retirado de la cuenta.';
+    }, { successTitle: 'Producto retirado', errorTitle: 'Error al retirar producto' }),
     setActiveOrderGuests: async (guests) => runMutation(async () => {
       if (!activeOrder) {
         throw new Error('No hay un pedido activo para actualizar comensales.');
@@ -650,7 +791,8 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       }
       setSelectedAccountId(response.order.id);
       setBackendMessage(null);
-    }),
+      return response.message ?? 'Cantidad de comensales actualizada.';
+    }, { successTitle: 'Comensales actualizados', errorTitle: 'Error al actualizar comensales' }),
     applyDiscountToActiveOrder: async (input) => runMutation(async () => {
       if (!activeOrder) {
         throw new Error('No hay una cuenta activa para aplicar descuento.');
@@ -665,25 +807,48 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       }
       setSelectedAccountId(response.order.id);
       setBackendMessage(null);
-    }),
-    settleActiveOrderPayment: async () => runMutation(async () => {
+      return response.message ?? 'Descuento aplicado correctamente.';
+    }, { successTitle: 'Descuento aplicado', errorTitle: 'Error al aplicar descuento' }),
+    settleActiveOrderPayment: async () => {
       if (!activeOrder) {
-        throw new Error('No hay una cuenta activa para cobrar.');
+        const result = { ok: false, message: 'No hay una cuenta activa para cobrar.' };
+        notifyResult(result, { errorTitle: 'Error al registrar pago' });
+        return result;
       }
 
-      const response = await settleOrderPayment(activeOrder.id);
-      await loadTables();
-      await loadKitchenOrders();
-      if (response.order.tableId) {
-        await loadAccountsForTable(response.order.tableId);
-        await loadActiveOrder(response.order.tableId);
-      } else {
-        setActiveOrder(response.order);
+      if (activeOrder.status !== 'served') {
+        const result = { ok: false, message: 'Solo puedes cobrar pedidos que ya estén marcados como entregados en mesa.' };
+        notifyResult(result, { errorTitle: 'Cobro bloqueado' });
+        return result;
       }
-      setBackendMessage(null);
-    }),
+
+      setIsSyncing(true);
+      try {
+        const response = await settleOrderPayment(activeOrder.id);
+        await loadTables();
+        await loadKitchenOrders();
+        if (response.order.tableId) {
+          await loadAccountsForTable(response.order.tableId);
+          await loadActiveOrder(response.order.tableId);
+        } else {
+          setActiveOrder(response.order);
+        }
+        setBackendMessage(null);
+        const result = { ok: true, message: response.message ?? 'Pago registrado correctamente.', order: response.order };
+        notifyResult(result, { successTitle: 'Pago registrado' });
+        return result;
+      } catch (error) {
+        const message = getErrorMessage(error);
+        setBackendMessage(message);
+        const result = { ok: false, message };
+        notifyResult(result, { errorTitle: 'Error al registrar pago' });
+        return result;
+      } finally {
+        setIsSyncing(false);
+      }
+    },
     refreshOperations,
-  }), [activeOrder, activeOrders, backendMessage, currentOrigin, databasePath, isLoading, isSyncing, qrTables, selectedAccountId, selectedTable, selectedTableId, serviceAlerts, tables, usingFallbackData, visibleAccounts]);
+  }), [activeOrder, activeOrders, backendMessage, currentOrigin, databasePath, hasLoadedRealData, isLoading, isSyncing, qrTables, selectedAccountId, selectedTable, selectedTableId, serviceAlerts, tables, usingFallbackData, visibleAccounts]);
 
   return <OperationsContext.Provider value={value}>{children}</OperationsContext.Provider>;
 }

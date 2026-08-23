@@ -4,9 +4,12 @@ import { IconUser, IconSettings, IconBell, IconPercent, IconUsers, IconPlus, Ico
 import { CURRENCY_CODE, CURRENCY_LABEL, formatCurrency } from '../currency';
 import { useAuth } from '../auth';
 import { useMenu } from '../menu';
+import { useNavigation } from '../navigation';
 import { useOperationalSettings } from '../operational-settings';
 import { useOperations } from '../operations';
-import type { LocalUser, MenuCategory, MenuItem, OperationalActor, PermissionKey, QrEntryMode } from '../types';
+import type { LocalUser, MenuCategory, MenuItem, OperationalActor, PermissionKey, QrEntryMode, Screen } from '../types';
+import { createDefaultUiScaleConfig, readUiScaleConfig, saveUiScaleConfig, type UiScaleConfig } from '../ui-scale';
+import { NOTIFICATION_SOUND_OPTIONS, playConfiguredNotificationSound, readNotificationSoundConfig, saveNotificationSoundConfig, type NotificationSoundConfig, type NotificationSoundId, type NotificationSoundMode } from '../notification-sounds';
 import QRCode from 'react-qr-code';
 
 interface SettingSection { id: string; label: string; icon: React.ReactNode; }
@@ -37,10 +40,20 @@ const ACTOR_OPTIONS = [
   { value: 'contador', label: 'Contador' },
 ];
 
+const UI_SCALE_SCREEN_OPTIONS: Array<{ id: Screen; label: string }> = [
+  { id: 'pos', label: 'POS y cobro' },
+  { id: 'tables', label: 'Mesas' },
+  { id: 'kitchen', label: 'Cocina' },
+  { id: 'reports', label: 'Reportes' },
+  { id: 'settings', label: 'Configuración' },
+  { id: 'mobile', label: 'Mesero móvil' },
+  { id: 'design-system', label: 'Sistema de diseño' },
+];
+
 const PERMISSION_META: Record<PermissionKey, { label: string; description: string; area: string }> = {
   'screen.pos': { label: 'Ver POS', description: 'Abre la operación principal de ventas y cuentas.', area: 'Pantallas' },
   'screen.tables': { label: 'Ver mesas', description: 'Permite entrar al mapa y detalle de mesas.', area: 'Pantallas' },
-  'screen.kitchen': { label: 'Ver cocina', description: 'Habilita el tablero de producción y comandas.', area: 'Pantallas' },
+  'screen.kitchen': { label: 'Ver cocina', description: 'Habilita el tablero de producción y pedidos.', area: 'Pantallas' },
   'screen.reports': { label: 'Ver reportes', description: 'Muestra análisis operativos y resúmenes.', area: 'Pantallas' },
   'screen.settings': { label: 'Ver configuración', description: 'Permite entrar al módulo administrativo.', area: 'Pantallas' },
   'screen.design-system': { label: 'Ver sistema de diseño', description: 'Acceso a la pantalla de referencia visual.', area: 'Pantallas' },
@@ -85,11 +98,13 @@ function toInitials(name: string) {
 }
 
 export default function SettingsScreen() {
+  const { setScreen } = useNavigation();
   const { session, users, roles, can, signOut, createRole, createUser, updateUser } = useAuth();
   const { menuItems, categories, databasePath, isLoading, isSyncing, backendMessage, usingFallbackData, createEmptyDraft, createDraftFromItem, saveDraft, addCategory, updateCategory, removeCategory, reorderCategories, reorderItems, deleteItem, resetMenu } = useMenu();
   const { settings, isLoading: isLoadingSettings, isSaving: isSavingSettings, backendMessage: settingsBackendMessage, usingFallbackData: usingFallbackSettings, saveSettings } = useOperationalSettings();
-  const { qrTables, serviceAlerts, updateQrTableSettings, isSyncing: isSyncingOperations } = useOperations();
+  const { qrTables, activeOrders, serviceAlerts, updateQrTableSettings, resolveAlert, selectTable, selectAccount, isSyncing: isSyncingOperations } = useOperations();
   const [activeSection, setActiveSection] = useState('general');
+  const [notificationsCenterOpen, setNotificationsCenterOpen] = useState(false);
   const [restaurantName, setRestaurantName] = useState('Ristorante Bella Italia');
   const [currency, setCurrency] = useState(CURRENCY_CODE);
   const [vatRate, setVatRate] = useState('0');
@@ -98,6 +113,10 @@ export default function SettingsScreen() {
   const [notifications, setNotifications] = useState({ kitchen: true, orders: true, payments: false, reports: true });
   const [autoClose, setAutoClose] = useState(false);
   const [printReceipts, setPrintReceipts] = useState(true);
+  const [uiScaleConfig, setUiScaleConfig] = useState<UiScaleConfig>(readUiScaleConfig);
+  const [uiScaleMessage, setUiScaleMessage] = useState('Escala recomendada: 90% a 95%. Puedes bajar hasta 70% si la pantalla es reducida.');
+  const [notificationSoundConfig, setNotificationSoundConfig] = useState<NotificationSoundConfig>(readNotificationSoundConfig);
+  const [notificationSoundMessage, setNotificationSoundMessage] = useState('Define si todos los roles comparten el mismo sonido o si cada rol tiene una alerta distinta.');
   const [menuDraft, setMenuDraft] = useState(createEmptyDraft());
   const [menuMessage, setMenuMessage] = useState('Administra aquí el catálogo SQLite local del menú.');
   const [categoryDraft, setCategoryDraft] = useState({ id: '', label: '', emoji: '🍽️' });
@@ -167,6 +186,41 @@ export default function SettingsScreen() {
   const enabledPermissionCount = useMemo(() => selectedRolePermissions.reduce((total, group) => total + group.items.filter((item) => item.enabled).length, 0), [selectedRolePermissions]);
   const disabledPermissionCount = useMemo(() => selectedRolePermissions.reduce((total, group) => total + group.items.filter((item) => !item.enabled).length, 0), [selectedRolePermissions]);
   const selectedQrTable = useMemo(() => qrTables.find((entry) => entry.table.id === selectedQrTableId) ?? qrTables[0] ?? null, [qrTables, selectedQrTableId]);
+  const readyOrders = useMemo(() => activeOrders.filter((order) => order.status === 'ready'), [activeOrders]);
+  const payableOrders = useMemo(() => activeOrders.filter((order) => order.billingStatus === 'payable'), [activeOrders]);
+  const notificationsTotal = serviceAlerts.length + readyOrders.length + payableOrders.length;
+
+  const handleUiScaleChange = (screenId: Screen, value: string) => {
+    const parsed = Number.parseInt(value, 10);
+    const safeValue = Number.isFinite(parsed) ? Math.min(110, Math.max(70, parsed)) : 95;
+    setUiScaleConfig((prev) => ({ ...prev, [screenId]: safeValue }));
+  };
+
+  const handleSaveUiScale = () => {
+    saveUiScaleConfig(uiScaleConfig);
+    setUiScaleMessage('Escala guardada. Se aplica de inmediato según la pantalla activa.');
+  };
+
+  const handleResetUiScale = () => {
+    const defaults = createDefaultUiScaleConfig();
+    setUiScaleConfig(defaults);
+    saveUiScaleConfig(defaults);
+    setUiScaleMessage('Escala restablecida a 95% en todas las pantallas.');
+  };
+
+  const updateNotificationSoundConfig = (updater: (current: NotificationSoundConfig) => NotificationSoundConfig) => {
+    setNotificationSoundConfig((current) => updater(current));
+    setNotificationSoundMessage('Hay cambios de sonido pendientes por guardar.');
+  };
+
+  const handleSaveNotificationSounds = () => {
+    saveNotificationSoundConfig(notificationSoundConfig);
+    setNotificationSoundMessage('Sonidos de notificación guardados y aplicados.');
+  };
+
+  const handleTestNotificationSound = (actor: OperationalActor, sound?: NotificationSoundId) => {
+    void playConfiguredNotificationSound({ actor, sound, dedupeKey: `test-${actor}-${Date.now()}` });
+  };
 
   useEffect(() => {
     if (!selectedQrTableId && qrTables[0]?.table.id) {
@@ -530,6 +584,35 @@ export default function SettingsScreen() {
     setQrSettingsMessage(result.message);
   };
 
+  const handleOpenPayableOrder = (orderId: string, tableId?: string) => {
+    if (tableId) {
+      selectTable(tableId);
+    }
+    selectAccount(orderId);
+    setNotificationsCenterOpen(false);
+    setScreen('pos');
+  };
+
+  const handleOpenAlertContext = (input: { tableId?: string; orderId?: string; type: 'waiter' | 'account' | 'customer-order' }) => {
+    if (input.tableId) {
+      selectTable(input.tableId);
+    }
+    if (input.orderId) {
+      selectAccount(input.orderId);
+    }
+    setNotificationsCenterOpen(false);
+    setScreen(input.type === 'account' ? 'pos' : 'tables');
+  };
+
+  const handleOpenReadyOrder = (orderId: string, tableId?: string) => {
+    if (tableId) {
+      selectTable(tableId);
+    }
+    selectAccount(orderId);
+    setNotificationsCenterOpen(false);
+    setScreen('kitchen');
+  };
+
   const handleDownloadQr = () => {
     if (!selectedQrTable) {
       return;
@@ -563,7 +646,7 @@ export default function SettingsScreen() {
       return;
     }
 
-    const printWindow = window.open('', '_blank', 'width=700,height=900');
+    const printWindow = window.open('', '_blank', 'width=420,height=760');
     if (!printWindow) {
       setQrSettingsMessage('El navegador bloqueó la ventana de impresión.');
       return;
@@ -571,41 +654,90 @@ export default function SettingsScreen() {
 
     printWindow.document.write(`
       <html>
-        <head><title>QR mesa ${selectedQrTable.table.number}</title></head>
-        <body style="font-family: Arial, sans-serif; padding: 32px; text-align: center;">
-          <h1>Mesa ${selectedQrTable.table.number.toString().padStart(2, '0')}</h1>
-          <p>${selectedQrTable.settings.welcomeTitle}</p>
-          <div style="display: inline-block; padding: 24px; border: 1px solid #ddd; border-radius: 18px;">${preview}</div>
-          <p style="margin-top: 16px; font-size: 12px; color: #666;">${selectedQrTable.settings.welcomeMessage}</p>
+        <head>
+          <title>Ticket QR mesa ${selectedQrTable.table.number}</title>
+          <style>
+            @page { size: 80mm auto; margin: 6mm; }
+            * { box-sizing: border-box; }
+            body {
+              margin: 0;
+              font-family: Arial, sans-serif;
+              color: #111827;
+              background: #ffffff;
+            }
+            .ticket {
+              width: 68mm;
+              margin: 0 auto;
+              text-align: center;
+            }
+            .ticket h1 {
+              margin: 0 0 6px;
+              font-size: 20px;
+              line-height: 1.15;
+            }
+            .ticket p {
+              margin: 0;
+              font-size: 11px;
+              line-height: 1.45;
+            }
+            .qr-box {
+              margin: 12px auto;
+              padding: 10px;
+              border: 1px dashed #cbd5e1;
+              border-radius: 12px;
+              background: #fff;
+            }
+            .ticket svg {
+              width: 100% !important;
+              height: auto !important;
+              max-width: 220px;
+            }
+            .meta {
+              margin-top: 10px;
+              font-size: 10px;
+              color: #6b7280;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="ticket">
+            <h1>Mesa ${selectedQrTable.table.number.toString().padStart(2, '0')}</h1>
+            <p>${selectedQrTable.settings.welcomeTitle}</p>
+            <div class="qr-box">${preview}</div>
+            <p>${selectedQrTable.settings.welcomeMessage}</p>
+            <p class="meta">Formato optimizado para impresora termica de 80 mm</p>
+          </div>
         </body>
       </html>
     `);
     printWindow.document.close();
     printWindow.focus();
     printWindow.print();
-    setQrSettingsMessage('Vista de impresión abierta para la mesa seleccionada.');
+    setQrSettingsMessage('Vista de ticket térmico abierta para la mesa seleccionada.');
   };
 
   return (
-    <div className="flex-1 flex overflow-hidden" style={{ background: 'var(--bg-base)' }}>
+    <div className="flex flex-1 min-h-0 flex-col overflow-hidden lg:flex-row" style={{ background: 'var(--bg-base)' }}>
       {/* Sidebar nav */}
-      <div className="flex-shrink-0 w-52 border-r p-4 space-y-1" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}>
-        <p className="text-[11px] font-semibold uppercase tracking-widest mb-3 px-2" style={{ color: 'var(--text-muted)' }}>Configuración</p>
-        {SECTIONS.map(s => (
-          <button key={s.id} onClick={() => setActiveSection(s.id)}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-[13px] font-medium text-left transition-all duration-150"
-            style={{
-              background: activeSection === s.id ? 'var(--accent-subtle)' : 'transparent',
-              color: activeSection === s.id ? 'var(--accent)' : 'var(--text-secondary)',
-            }}>
-            <span style={{ opacity: activeSection === s.id ? 1 : 0.6 }}>{s.icon}</span>
-            {s.label}
-          </button>
-        ))}
+      <div className="flex-shrink-0 border-b px-3 py-3 lg:w-52 lg:border-b-0 lg:border-r lg:p-4" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}>
+        <p className="mb-3 px-2 text-[11px] font-semibold uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>Configuración</p>
+        <div className="flex gap-2 overflow-x-auto pb-1 lg:block lg:space-y-1 lg:overflow-visible lg:pb-0">
+          {SECTIONS.map(s => (
+            <button key={s.id} onClick={() => setActiveSection(s.id)}
+              className="flex min-h-[42px] flex-shrink-0 items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-[13px] font-medium transition-all duration-150 lg:w-full"
+              style={{
+                background: activeSection === s.id ? 'var(--accent-subtle)' : 'transparent',
+                color: activeSection === s.id ? 'var(--accent)' : 'var(--text-secondary)',
+              }}>
+              <span style={{ opacity: activeSection === s.id ? 1 : 0.6 }}>{s.icon}</span>
+              {s.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-8">
+      <div className="app-scroll flex-1 p-4 sm:p-6 lg:p-8">
         {(settingsBackendMessage || (activeSection !== 'menu' ? settingsMessage : null)) && activeSection !== 'menu' && (
           <div className="max-w-xl mb-4 rounded-[12px] border px-4 py-3" style={{ borderColor: 'var(--warning)', background: 'var(--warning-bg)' }}>
             <p className="text-[12px] font-semibold" style={{ color: 'var(--warning)' }}>
@@ -615,7 +747,7 @@ export default function SettingsScreen() {
           </div>
         )}
         {activeSection === 'general' && (
-          <div className="max-w-xl space-y-6">
+          <div className="max-w-3xl space-y-6">
             <h1 className="text-[22px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>Configuración general</h1>
             <Card>
               <div className="space-y-4">
@@ -635,9 +767,103 @@ export default function SettingsScreen() {
                   <Toggle checked={autoClose} onChange={setAutoClose} />
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>Imprimir recibos automáticamente</span>
+                  <span className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>Imprimir tickets térmicos automáticamente</span>
                   <Toggle checked={printReceipts} onChange={setPrintReceipts} />
                 </div>
+              </div>
+            </Card>
+            <Card>
+              <div className="space-y-4">
+                <div>
+                  <p className="font-semibold text-[14px]" style={{ color: 'var(--text-primary)' }}>Escala de interfaz por pantalla</p>
+                  <p className="mt-1 text-[12px]" style={{ color: 'var(--text-muted)' }}>{uiScaleMessage}</p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {UI_SCALE_SCREEN_OPTIONS.map((entry) => (
+                    <Input
+                      key={entry.id}
+                      label={`${entry.label} (%)`}
+                      type="number"
+                      min={70}
+                      max={110}
+                      value={String(uiScaleConfig[entry.id])}
+                      onChange={(event) => handleUiScaleChange(entry.id, event.target.value)}
+                      helper="Rango disponible entre 70 y 110."
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="primary" size="sm" onClick={handleSaveUiScale}>Guardar escala</Button>
+                  <Button variant="ghost" size="sm" onClick={handleResetUiScale}>Restablecer al 95%</Button>
+                </div>
+              </div>
+            </Card>
+            <Card>
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="font-semibold text-[14px]" style={{ color: 'var(--text-primary)' }}>Sonidos de notificación</p>
+                    <p className="mt-1 text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>{notificationSoundMessage}</p>
+                  </div>
+                  <Toggle
+                    checked={notificationSoundConfig.enabled}
+                    onChange={(enabled) => updateNotificationSoundConfig((current) => ({ ...current, enabled }))}
+                  />
+                </div>
+                <Select
+                  label="Modo de sonido"
+                  value={notificationSoundConfig.mode}
+                  onChange={(value) => updateNotificationSoundConfig((current) => ({ ...current, mode: value as NotificationSoundMode }))}
+                  options={[
+                    { value: 'by-role', label: 'Sonido distinto por rol' },
+                    { value: 'shared', label: 'Un solo sonido para todos' },
+                  ]}
+                />
+                {notificationSoundConfig.mode === 'shared' ? (
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                    <Select
+                      label="Sonido común"
+                      value={notificationSoundConfig.sharedSound}
+                      onChange={(value) => updateNotificationSoundConfig((current) => ({ ...current, sharedSound: value as NotificationSoundId }))}
+                      options={NOTIFICATION_SOUND_OPTIONS}
+                    />
+                    <div className="flex items-end">
+                      <Button variant="outline" size="sm" onClick={() => handleTestNotificationSound('administrador', notificationSoundConfig.sharedSound)}>Probar</Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {ACTOR_OPTIONS.map((actorOption) => {
+                      const actorId = actorOption.value as OperationalActor;
+                      return (
+                        <div key={actorId} className="grid gap-2 rounded-[12px] border p-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                          <Select
+                            label={actorOption.label}
+                            value={notificationSoundConfig.roleSounds[actorId]}
+                            onChange={(value) => updateNotificationSoundConfig((current) => ({
+                              ...current,
+                              roleSounds: { ...current.roleSounds, [actorId]: value as NotificationSoundId },
+                            }))}
+                            options={NOTIFICATION_SOUND_OPTIONS}
+                          />
+                          <Button variant="ghost" size="sm" onClick={() => handleTestNotificationSound(actorId)}>Probar sonido</Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="primary" size="sm" onClick={handleSaveNotificationSounds}>Guardar sonidos</Button>
+                  <Button variant="ghost" size="sm" onClick={() => handleTestNotificationSound(session?.user.actor ?? 'administrador')}>Probar mi rol</Button>
+                </div>
+              </div>
+            </Card>
+            <Card>
+              <div className="space-y-2">
+                <p className="font-semibold text-[14px]" style={{ color: 'var(--text-primary)' }}>Impresión operativa</p>
+                <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  Este sistema debe trabajar con impresoras térmicas de ticket, no con hojas grandes. Los QR y recibos deben salir optimizados para rollo de 80 mm.
+                </p>
               </div>
             </Card>
             <Button variant="primary" onClick={() => { void handleSaveOperationalSettings(); }} loading={isSavingSettings} disabled={isLoadingSettings || !canManageSettings}>Guardar cambios</Button>
@@ -678,7 +904,7 @@ export default function SettingsScreen() {
               </Card>
             )}
 
-            <div className="grid gap-6" style={{ gridTemplateColumns: 'minmax(340px, 0.95fr) minmax(420px, 1.05fr)' }}>
+            <div className="grid gap-6 xl:grid-cols-[minmax(340px,0.95fr)_minmax(420px,1.05fr)]">
               <Card>
                 <div className="space-y-4">
                   <div>
@@ -693,7 +919,7 @@ export default function SettingsScreen() {
                     onChange={(value) => updateDraft('category', value)}
                     options={categories.map((category) => ({ value: category.id, label: category.label }))}
                   />
-                  <div className="grid gap-4" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                  <div className="grid gap-4 sm:grid-cols-2">
                     <Input label="Valor actual (COP)" type="text" value={menuDraft.price} onChange={(e) => updateDraft('price', e.target.value)} placeholder="15500" />
                     <Input label="Valor anterior (COP)" type="text" value={menuDraft.originalPrice} onChange={(e) => updateDraft('originalPrice', e.target.value)} placeholder="Opcional" />
                   </div>
@@ -731,7 +957,7 @@ export default function SettingsScreen() {
                       <p className="font-semibold text-[14px]" style={{ color: 'var(--text-primary)' }}>Categorías del menú</p>
                       <p className="text-[12px] mt-1" style={{ color: 'var(--text-muted)' }}>Agrega, edita, elimina y reordena categorías disponibles para los platos.</p>
                     </div>
-                    <div className="grid gap-3" style={{ gridTemplateColumns: '90px 1fr auto' }}>
+                    <div className="grid gap-3 sm:grid-cols-[90px_minmax(0,1fr)_auto]">
                       <Input label="Emoji" value={categoryDraft.emoji} onChange={(e) => setCategoryDraft((prev) => ({ ...prev, emoji: e.target.value }))} placeholder="🍽️" />
                       <Input label="Nombre categoría" value={categoryDraft.label} onChange={(e) => setCategoryDraft((prev) => ({ ...prev, label: e.target.value }))} placeholder="Ej. Entradas" />
                       <div className="flex items-end">
@@ -815,14 +1041,14 @@ export default function SettingsScreen() {
 
         {activeSection === 'staff' && (
           <div className="max-w-5xl space-y-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-[22px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>Personal y roles</h1>
                 <p className="mt-1 text-[13px]" style={{ color: 'var(--text-muted)' }}>Crea personal desde un flujo guiado y usa roles para controlar qué puede ver y hacer cada perfil.</p>
               </div>
               <Button variant="primary" size="sm" disabled={!canManageStaff} onClick={openCreateUserModal}>+ Agregar personal</Button>
             </div>
-            <div className="grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
+            <div className="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
               <Card>
                 <div className="space-y-4">
                   <div className="flex items-start justify-between gap-4">
@@ -874,7 +1100,7 @@ export default function SettingsScreen() {
             {showRoleConfigurator && (
               <Card>
                 <div className="space-y-4">
-                  <Divider label="Crear rol" />
+                  <Divider label="Crear rol administrativo u operativo" />
                   <div className="grid gap-3 md:grid-cols-3">
                     <div className="rounded-[12px] border p-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
                       <p className="text-[11px] uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Mínimo requerido</p>
@@ -1220,8 +1446,48 @@ export default function SettingsScreen() {
         )}
 
         {activeSection === 'notifications' && (
-          <div className="max-w-xl space-y-6">
+          <div className="max-w-5xl space-y-6">
             <h1 className="text-[22px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>Notificaciones</h1>
+            <Card>
+              <div className="space-y-5">
+                <div className="flex items-start justify-between gap-4 flex-wrap">
+                  <div>
+                    <p className="text-[12px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--accent)' }}>Centro operativo</p>
+                    <p className="mt-2 text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      Administra alertas, pedidos listos y cuentas por cobrar desde una sola interfaz con acceso directo al contexto operativo.
+                    </p>
+                  </div>
+                  <Button variant="primary" onClick={() => setNotificationsCenterOpen(true)}>
+                    Abrir centro de notificaciones
+                  </Button>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-3">
+                  <div className="rounded-[14px] border p-4" style={{ borderColor: 'var(--border)', background: 'linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(237,234,228,0.9) 100%)' }}>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Alertas abiertas</p>
+                    <p className="mt-2 text-[24px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{serviceAlerts.length}</p>
+                    <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Solicitudes QR y operativas pendientes</p>
+                  </div>
+                  <div className="rounded-[14px] border p-4" style={{ borderColor: 'var(--border)', background: 'linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(237,234,228,0.9) 100%)' }}>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Listos en cocina</p>
+                    <p className="mt-2 text-[24px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{readyOrders.length}</p>
+                    <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Pedidos preparados para entregar</p>
+                  </div>
+                  <div className="rounded-[14px] border p-4" style={{ borderColor: 'var(--border)', background: 'linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(237,234,228,0.9) 100%)' }}>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Por cobrar</p>
+                    <p className="mt-2 text-[24px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{payableOrders.length}</p>
+                    <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Cuentas listas para cargar en POS</p>
+                  </div>
+                </div>
+
+                <div className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Vista rápida</p>
+                  <p className="mt-2 text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    Cuando abras el popup podrás resolver alertas, abrir una mesa con solicitud de cuenta o cargar directamente una cuenta por cobrar en la pantalla POS para terminar el cobro.
+                  </p>
+                </div>
+              </div>
+            </Card>
             <Card>
               <div className="space-y-4">
                 {([
@@ -1243,6 +1509,169 @@ export default function SettingsScreen() {
                 ))}
               </div>
             </Card>
+
+            <Modal
+              open={notificationsCenterOpen}
+              onClose={() => setNotificationsCenterOpen(false)}
+              title="Centro de notificaciones operativas"
+              width={1080}
+              overlayStyle={{
+                background: 'linear-gradient(180deg, rgba(15,15,15,0.56) 0%, rgba(15,15,15,0.68) 100%)',
+              }}
+            >
+              <div className="p-6 space-y-5">
+                <div className="rounded-[22px] border px-5 py-5" style={{ borderColor: 'rgba(255,255,255,0.08)', background: 'linear-gradient(145deg, rgba(255,255,255,0.96) 0%, rgba(245,243,239,0.94) 100%)', boxShadow: 'var(--shadow-xl)' }}>
+                  <div className="flex items-start justify-between gap-4 flex-wrap">
+                    <div>
+                      <p className="text-[12px] font-semibold uppercase tracking-[0.18em]" style={{ color: 'var(--accent)' }}>Panel unificado</p>
+                      <h2 className="mt-2 text-[24px] font-black leading-tight" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>
+                        Atiende alertas, cocina y cobros sin salir de configuración.
+                      </h2>
+                      <p className="mt-2 max-w-2xl text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                        Este centro te deja revisar el origen de cada aviso y cargar el contexto exacto en POS, Mesas o Cocina para actuar sin buscar manualmente la mesa o la cuenta.
+                      </p>
+                    </div>
+                    <Badge variant={notificationsTotal > 0 ? 'warning' : 'success'}>{notificationsTotal} acciones activas</Badge>
+                  </div>
+
+                  <div className="mt-5 grid gap-3 md:grid-cols-3">
+                    <div className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'rgba(255,255,255,0.72)' }}>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em]'" style={{ color: 'var(--text-muted)' }}>Solicitudes QR</p>
+                      <p className="mt-2 text-[26px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{serviceAlerts.length}</p>
+                      <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Atención, cuenta o pedidos creados por cliente</p>
+                    </div>
+                    <div className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'rgba(255,255,255,0.72)' }}>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Pedidos listos</p>
+                      <p className="mt-2 text-[26px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{readyOrders.length}</p>
+                      <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Saltan directo a cocina para entrega</p>
+                    </div>
+                    <div className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'rgba(255,255,255,0.72)' }}>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Cobros pendientes</p>
+                      <p className="mt-2 text-[26px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{payableOrders.length}</p>
+                      <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Carga inmediata del pedido en POS</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 xl:grid-cols-[1.04fr_0.96fr]">
+                  <Card>
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-[12px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Cobros por atender</p>
+                          <p className="mt-1 text-[13px]" style={{ color: 'var(--text-secondary)' }}>Carga el pedido correcto en POS con mesa y cuenta seleccionadas.</p>
+                        </div>
+                        <Badge variant={payableOrders.length > 0 ? 'warning' : 'muted'}>{payableOrders.length} abiertas</Badge>
+                      </div>
+
+                      {payableOrders.length === 0 ? (
+                        <div className="rounded-[14px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                          <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>No hay cuentas marcadas como por cobrar en este momento.</p>
+                        </div>
+                      ) : payableOrders.map((order) => (
+                        <div key={order.id} className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                Pedido #{order.number} · {order.accountLabel}
+                              </p>
+                              <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                {order.tableNumber ? `Mesa ${String(order.tableNumber).padStart(2, '0')}` : 'Sin mesa'} · {order.waiter || 'Sin mesero asignado'} · {order.guests} comensales
+                              </p>
+                            </div>
+                            <Badge variant="warning">{formatCurrency(order.total)}</Badge>
+                          </div>
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            <Button variant="primary" size="sm" onClick={() => handleOpenPayableOrder(order.id, order.tableId)}>
+                              Cargar para cobrar
+                            </Button>
+                            <Button variant="ghost" size="sm" onClick={() => setScreen('pos')}>
+                              Ir al POS
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+
+                  <div className="space-y-4">
+                    <Card>
+                      <div className="space-y-4">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-[12px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Solicitudes activas</p>
+                            <p className="mt-1 text-[13px]" style={{ color: 'var(--text-secondary)' }}>Resuelve o abre el contexto exacto de cada alerta.</p>
+                          </div>
+                          <Badge variant={serviceAlerts.length > 0 ? 'info' : 'muted'}>{serviceAlerts.length}</Badge>
+                        </div>
+
+                        {serviceAlerts.length === 0 ? (
+                          <div className="rounded-[14px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                            <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>No hay alertas operativas abiertas.</p>
+                          </div>
+                        ) : serviceAlerts.map((alert) => (
+                          <div key={alert.id} className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                            <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>{alert.message}</p>
+                            <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {alert.tableNumber ? `Mesa ${String(alert.tableNumber).padStart(2, '0')}` : 'Mesa sin contexto'} · {alert.type === 'account' ? 'Solicitud de cuenta' : alert.type === 'customer-order' ? 'Pedido desde QR' : 'Solicitud de atención'}
+                            </p>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <Button variant="outline" size="sm" onClick={() => handleOpenAlertContext({ tableId: alert.tableId, orderId: alert.orderId, type: alert.type })}>
+                                Abrir contexto
+                              </Button>
+                              <Button variant="ghost" size="sm" disabled={isSyncingOperations} onClick={() => { void resolveAlert(alert.id); }}>
+                                Resolver alerta
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </Card>
+
+                    <Card>
+                      <div className="space-y-4">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-[12px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Cocina lista</p>
+                            <p className="mt-1 text-[13px]" style={{ color: 'var(--text-secondary)' }}>Abre el flujo de entrega con el pedido ya localizado.</p>
+                          </div>
+                          <Badge variant={readyOrders.length > 0 ? 'accent' : 'muted'}>{readyOrders.length}</Badge>
+                        </div>
+
+                        {readyOrders.length === 0 ? (
+                          <div className="rounded-[14px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                            <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>No hay pedidos marcados como listos para entregar.</p>
+                          </div>
+                        ) : readyOrders.map((order) => (
+                          <div key={order.id} className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                  Pedido #{order.number} · {order.accountLabel}
+                                </p>
+                                <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                  {order.tableNumber ? `Mesa ${String(order.tableNumber).padStart(2, '0')}` : 'Sin mesa'} · {order.items.length} líneas · {order.waiter || 'Sin mesero asignado'}
+                                </p>
+                              </div>
+                              <Badge variant="accent">Listo</Badge>
+                            </div>
+                            <div className="mt-3 flex gap-2">
+                              <Button variant="outline" size="sm" onClick={() => handleOpenReadyOrder(order.id, order.tableId)}>
+                                Abrir en cocina
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </Card>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <Button variant="ghost" onClick={() => setNotificationsCenterOpen(false)}>Cerrar</Button>
+                </div>
+              </div>
+            </Modal>
           </div>
         )}
 

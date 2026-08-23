@@ -1,5 +1,6 @@
 import { getTerminalId } from './terminal-id';
 import type { OperationsEventMessage, PosOrder, PosOrderStatus, PublicQrTablePayload, QrEntryMode, ServiceAlert, Table, TableLocationType, TableQrConfiguration, TableStatus } from './types';
+import { resolveApiBase } from './api-base';
 
 interface TablesResponseBody {
   tables: Table[];
@@ -68,21 +69,6 @@ class OperationsApiError extends Error {
   }
 }
 
-function resolveApiBase() {
-  if (typeof window === 'undefined') {
-    return 'http://127.0.0.1:3456/api';
-  }
-
-  const envBase = import.meta.env.VITE_MENU_API_URL;
-  if (typeof envBase === 'string' && envBase.trim()) {
-    return envBase.replace(/\/$/, '');
-  }
-
-  return 'http://127.0.0.1:3456/api';
-}
-
-const API_BASE = resolveApiBase();
-
 function resolveEventsUrl(filters?: { client?: string; actor?: string; terminalId?: string }) {
   const params = new URLSearchParams();
   if (filters?.client) {
@@ -96,14 +82,16 @@ function resolveEventsUrl(filters?: { client?: string; actor?: string; terminalI
   }
 
   const query = params.toString();
-  return `${API_BASE}/events${query ? `?${query}` : ''}`;
+  const apiBase = resolveApiBase();
+  return `${apiBase}/events${query ? `?${query}` : ''}`;
 }
 
 async function request<T>(path: string, actionLabel: string, init?: RequestInit): Promise<T> {
   let response: Response;
 
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    const apiBase = resolveApiBase();
+    response = await fetch(`${apiBase}${path}`, {
       headers: {
         'Content-Type': 'application/json',
         'x-pos-terminal-id': getTerminalId(),

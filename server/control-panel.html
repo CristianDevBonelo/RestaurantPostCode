@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Control POS Local</title>
+    <style>
+      :root {
+        --bg: #f3efe7;
+        --surface: #ffffff;
+        --text: #101010;
+        --muted: #5c5c5c;
+        --accent: #b26a1c;
+        --accent-strong: #8f5111;
+        --ok: #1f7a47;
+        --warn: #945c00;
+        --border: #e2d8c8;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+        color: var(--text);
+        background: radial-gradient(circle at top left, #fffaf0 0%, var(--bg) 45%, #efe5d4 100%);
+        display: grid;
+        place-items: center;
+        padding: 24px;
+      }
+
+      .card {
+        width: min(760px, 100%);
+        background: linear-gradient(140deg, #ffffff 0%, #fffaf2 100%);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        box-shadow: 0 12px 34px rgba(101, 64, 20, 0.16);
+        padding: 24px;
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        font-size: clamp(1.35rem, 1.7vw, 1.8rem);
+      }
+
+      p {
+        margin: 0;
+        color: var(--muted);
+      }
+
+      .actions {
+        margin-top: 20px;
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      button {
+        border: 0;
+        border-radius: 12px;
+        padding: 12px 16px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: transform 120ms ease, opacity 120ms ease;
+      }
+
+      button:active {
+        transform: translateY(1px) scale(0.995);
+      }
+
+      .primary {
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      .primary:hover {
+        background: var(--accent-strong);
+      }
+
+      .secondary {
+        background: #ece3d4;
+        color: #3d3323;
+      }
+
+      .status {
+        margin-top: 18px;
+        padding: 14px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: #fffdf8;
+      }
+
+      .ok {
+        color: var(--ok);
+        font-weight: 700;
+      }
+
+      .warn {
+        color: var(--warn);
+        font-weight: 700;
+      }
+
+      .url-box {
+        margin-top: 12px;
+        padding: 10px;
+        border-radius: 10px;
+        border: 1px dashed #cfb58e;
+        background: #fffbf5;
+        word-break: break-all;
+        font-size: 0.95rem;
+      }
+
+      pre {
+        margin: 0;
+        white-space: pre-wrap;
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 0.8rem;
+        color: #4a3f2d;
+      }
+
+      .logs {
+        margin-top: 18px;
+        display: grid;
+        gap: 12px;
+      }
+
+      .log-card {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 10px;
+        background: #fffdf8;
+      }
+
+      .log-card h3 {
+        margin: 0 0 8px;
+        font-size: 0.92rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>Panel rapido POS local</h1>
+      <p>Inicia API y Tunnel Cloudflare sin comandos. Usa el boton principal cuando lo necesites.</p>
+
+      <div class="actions">
+        <button id="startBtn" class="primary">Levantar API + Tunnel</button>
+        <button id="stopBtn" class="secondary">Detener procesos</button>
+        <button id="refreshBtn" class="secondary">Actualizar estado</button>
+      </div>
+
+      <section class="status" id="status"></section>
+
+      <section class="logs">
+        <article class="log-card">
+          <h3>Ultimos logs API</h3>
+          <pre id="apiLogs">Sin datos.</pre>
+        </article>
+        <article class="log-card">
+          <h3>Ultimos logs Tunnel</h3>
+          <pre id="tunnelLogs">Sin datos.</pre>
+        </article>
+      </section>
+    </main>
+
+    <script>
+      const statusNode = document.getElementById("status");
+      const apiLogsNode = document.getElementById("apiLogs");
+      const tunnelLogsNode = document.getElementById("tunnelLogs");
+      const startBtn = document.getElementById("startBtn");
+      const stopBtn = document.getElementById("stopBtn");
+      const refreshBtn = document.getElementById("refreshBtn");
+
+      function renderStatus(data) {
+        const apiTag = data.apiHealthy ? '<span class="ok">API activa</span>' : '<span class="warn">API inactiva</span>';
+        const tunnelTag = data.tunnelUrl ? '<span class="ok">Tunnel activo</span>' : '<span class="warn">Tunnel pendiente/inactivo</span>';
+        const lanUrl = data.lanApiUrl || "http://127.0.0.1:3456/api";
+
+        statusNode.innerHTML = `
+          <div>${apiTag} | ${tunnelTag}</div>
+          <div class="url-box"><strong>URL LAN APK:</strong> ${lanUrl}</div>
+          <div class="url-box"><strong>URL publica APK:</strong> ${data.tunnelUrl || "Aun no disponible"}</div>
+        `;
+
+        apiLogsNode.textContent = (data.apiLogs || []).join("\n") || "Sin logs.";
+        tunnelLogsNode.textContent = (data.tunnelLogs || []).join("\n") || "Sin logs.";
+      }
+
+      async function loadStatus() {
+        const response = await fetch("/api/control/status");
+        const data = await response.json();
+        renderStatus(data);
+      }
+
+      async function startAll() {
+        startBtn.disabled = true;
+        startBtn.textContent = "Iniciando...";
+
+        try {
+          const response = await fetch("/api/control/start", { method: "POST" });
+          const data = await response.json();
+
+          if (!response.ok || !data.ok) {
+            throw new Error(data.message || "No se pudo iniciar.");
+          }
+
+          await loadStatus();
+        } catch (error) {
+          alert(error.message || "Error al iniciar procesos.");
+          await loadStatus();
+        } finally {
+          startBtn.disabled = false;
+          startBtn.textContent = "Levantar API + Tunnel";
+        }
+      }
+
+      async function stopAll() {
+        await fetch("/api/control/stop", { method: "POST" });
+        await loadStatus();
+      }
+
+      startBtn.addEventListener("click", startAll);
+      stopBtn.addEventListener("click", stopAll);
+      refreshBtn.addEventListener("click", loadStatus);
+
+      loadStatus();
+      setInterval(loadStatus, 7000);
+    </script>
+  </body>
+</html>

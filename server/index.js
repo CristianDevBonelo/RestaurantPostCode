@@ -169,6 +169,7 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'active',
     pin_hash TEXT NOT NULL,
     shift_label TEXT,
+    avatar_url TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
@@ -208,6 +209,9 @@ if (!appUserColumns.some((column) => column.name === 'role_id')) {
 }
 if (appUserColumns.some((column) => column.name === 'role') && !appUserColumns.some((column) => column.name === 'role_id')) {
   db.exec("ALTER TABLE app_users ADD COLUMN role_id TEXT");
+}
+if (!appUserColumns.some((column) => column.name === 'avatar_url')) {
+  db.exec('ALTER TABLE app_users ADD COLUMN avatar_url TEXT');
 }
 
 const diningTableColumns = db.prepare('PRAGMA table_info(dining_tables)').all();
@@ -271,8 +275,8 @@ const insertOrderStatusHistory = db.prepare(`
   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `);
 const insertAppUser = db.prepare(`
-  INSERT INTO app_users (id, name, email, role_id, status, pin_hash, shift_label, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO app_users (id, name, email, role_id, status, pin_hash, shift_label, avatar_url, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 const insertAppRole = db.prepare(`
   INSERT INTO app_roles (id, name, actor, permissions_json, is_system, created_at, updated_at)
@@ -304,7 +308,7 @@ function createOperationsEvent(type, overrides = {}) {
     'order-item-deleted': ['orders', 'waiter'],
     'order-guests-updated': ['orders', 'waiter'],
     'order-status-updated': ['orders', 'kitchen', 'tables'],
-    'order-sent-to-kitchen': ['orders', 'kitchen', 'waiter'],
+    'order-sent-to-kitchen': ['orders', 'kitchen', 'waiter', 'billing'],
     'order-account-created': ['orders', 'waiter', 'billing'],
     'order-account-selected': ['orders', 'waiter', 'billing'],
     'order-account-split': ['orders', 'waiter', 'billing'],
@@ -334,20 +338,20 @@ function createOperationsEvent(type, overrides = {}) {
     'order-guests-updated': 'all',
     'order-status-updated': 'all',
     'order-sent-to-kitchen': 'all',
-    'order-account-created': 'waiter-apk',
-    'order-account-selected': 'waiter-apk',
-    'order-account-split': 'waiter-apk',
-    'order-discount-updated': 'pos-main',
-    'order-paid': 'pos-main',
+    'order-account-created': 'all',
+    'order-account-selected': 'all',
+    'order-account-split': 'all',
+    'order-discount-updated': 'all',
+    'order-paid': 'all',
     'order-closed': 'all',
     'table-created': 'all',
     'table-updated': 'all',
     'table-deleted': 'all',
     'tables-reordered': 'all',
     'table-status-updated': 'all',
-    'table-transferred': 'waiter-apk',
-    'service-alert-created': 'waiter-apk',
-    'service-alert-resolved': 'waiter-apk',
+    'table-transferred': 'all',
+    'service-alert-created': 'all',
+    'service-alert-resolved': 'all',
     'customer-qr-order-created': 'all',
     'qr-settings-updated': 'public-qr',
     'settings-updated': 'all',
@@ -560,6 +564,9 @@ const DEFAULT_APP_ROLES = Object.freeze([
 
 const DEFAULT_APP_USERS = Object.freeze([
   { id: 'usr-admin', name: 'Laura Admin', email: 'admin@resto.local', roleId: 'rol-admin', status: 'active', pin: '1234', shiftLabel: 'Administración general' },
+  { id: 'usr-caja', name: 'Carla Caja', email: 'caja@resto.local', roleId: 'rol-cajero', status: 'active', pin: '1234', shiftLabel: 'Caja principal' },
+  { id: 'usr-mesero', name: 'Mateo Mesero', email: 'mesero@resto.local', roleId: 'rol-mesero', status: 'active', pin: '1234', shiftLabel: 'Servicio de sala' },
+  { id: 'usr-cocina', name: 'Camila Cocina', email: 'cocina@resto.local', roleId: 'rol-cocina', status: 'active', pin: '1234', shiftLabel: 'Producción' },
 ]);
 
 function slugify(value) {
@@ -710,6 +717,7 @@ function mapAppUser(row) {
     status: row.status,
     pinConfigured: Boolean(row.pin_hash),
     shiftLabel: row.shift_label ?? undefined,
+    avatarUrl: row.avatar_url ?? undefined,
   };
 }
 
@@ -720,7 +728,10 @@ function mapSession(row) {
     userId: row.user_id,
     startedAt: row.started_at,
     lastSeenAt: row.last_seen_at,
-    user: mapAppUser(row),
+    user: {
+      ...mapAppUser(row),
+      permissions: parseJsonArray(row.permissions_json),
+    },
   };
 }
 
@@ -857,7 +868,7 @@ function createServiceAlert({ tableId = null, orderId = null, type, source = 'qr
     INSERT INTO service_alerts (id, table_id, order_id, type, source, status, message, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?)
   `).run(alertId, tableId, orderId, type, source, message, timestamp, timestamp);
-  notifyOperationsUpdated('service-alert-created');
+  notifyOperationsUpdated('service-alert-created', { tableId, orderId });
   return alertId;
 }
 
@@ -879,19 +890,19 @@ function resolvePublicTablePayload(tableId) {
 
   const { table, settings } = qrConfig;
   const catalog = getCatalog();
-  const activeOrder = table.orderId ? getOrderById(table.orderId) : null;
-  const accounts = db.prepare(`
+  const activeOrder = settings.allowViewAccount && table.orderId ? getOrderById(table.orderId) : null;
+  const accounts = settings.allowViewAccount ? db.prepare(`
     SELECT id
     FROM pos_orders
     WHERE table_id = ? AND status != 'closed'
     ORDER BY account_index ASC, opened_at ASC
-  `).all(table.id).map((row) => getOrderById(row.id)).filter(Boolean);
+  `).all(table.id).map((row) => getOrderById(row.id)).filter(Boolean) : [];
 
   return {
     restaurantName: getOperationalSettings().restaurantName,
     table,
     settings,
-    menu: catalog.items,
+    menu: catalog.menuItems,
     accounts,
     activeOrder,
   };
@@ -912,15 +923,13 @@ function getActivationStatus() {
 }
 
 function ensureRolesSeeded() {
-  const totalRoles = db.prepare('SELECT COUNT(*) as total FROM app_roles').get().total;
-  if (totalRoles > 0) {
-    return;
-  }
-
   const timestamp = nowIso();
   const transaction = db.transaction(() => {
     for (const role of DEFAULT_APP_ROLES) {
-      insertAppRole.run(role.id, role.name, role.actor, JSON.stringify(role.permissions), role.isSystem, timestamp, timestamp);
+      const existingRole = db.prepare('SELECT id FROM app_roles WHERE id = ?').get(role.id);
+      if (!existingRole) {
+        insertAppRole.run(role.id, role.name, role.actor, JSON.stringify(role.permissions), role.isSystem, timestamp, timestamp);
+      }
     }
   });
 
@@ -929,15 +938,13 @@ function ensureRolesSeeded() {
 
 function ensureAppUsersSeeded() {
   ensureRolesSeeded();
-  const totalUsers = db.prepare('SELECT COUNT(*) as total FROM app_users').get().total;
-  if (totalUsers > 0) {
-    return;
-  }
-
   const timestamp = nowIso();
   const transaction = db.transaction(() => {
     for (const user of DEFAULT_APP_USERS) {
-      insertAppUser.run(user.id, user.name, user.email, user.roleId, user.status, hashPin(user.pin), user.shiftLabel, timestamp, timestamp);
+      const existingUser = db.prepare('SELECT id FROM app_users WHERE id = ?').get(user.id);
+      if (!existingUser) {
+        insertAppUser.run(user.id, user.name, user.email, user.roleId, user.status, hashPin(user.pin), user.shiftLabel, null, timestamp, timestamp);
+      }
     }
   });
 
@@ -950,7 +957,11 @@ function buildSessionId() {
 
 function resolveTerminalId(value) {
   const normalized = String(value ?? '').trim();
-  return normalized || 'terminal-admin';
+  return normalized || null;
+}
+
+function getRequestTerminalId(req) {
+  return resolveTerminalId(req.header('x-pos-terminal-id') ?? req.query?.terminalId ?? req.body?.terminalId);
 }
 
 function getUsersPayload() {
@@ -973,7 +984,7 @@ function getActiveSessionByTerminal(terminalId) {
   ensureAppUsersSeeded();
   const row = db.prepare(`
     SELECT s.id as session_id, s.terminal_id, s.user_id, s.started_at, s.last_seen_at,
-           u.id, u.name, u.email, u.status, u.pin_hash, u.shift_label, u.role_id,
+           u.id, u.name, u.email, u.status, u.pin_hash, u.shift_label, u.avatar_url, u.role_id,
            r.name as role_name, r.actor, r.permissions_json, r.is_system
     FROM app_sessions s
     INNER JOIN app_users u ON u.id = s.user_id
@@ -1008,6 +1019,10 @@ function touchActiveSessionByTerminal(terminalId) {
 }
 
 function getSessionRolePermissions(session) {
+  if (Array.isArray(session?.user?.permissions)) {
+    return session.user.permissions;
+  }
+
   return session?.user?.actor ? (ROLE_PERMISSION_MATRIX[session.user.actor] ?? []) : [];
 }
 
@@ -1020,7 +1035,11 @@ function requireActivation(req, res, next) {
 }
 
 function requireOperationalSession(req, res, next) {
-  const terminalId = resolveTerminalId(req.header('x-pos-terminal-id') ?? req.query?.terminalId ?? req.body?.terminalId);
+  const terminalId = getRequestTerminalId(req);
+  if (!terminalId) {
+    return res.status(400).json({ message: 'Debes enviar un identificador de terminal válido en x-pos-terminal-id para acceder a la operación local.' });
+  }
+
   const session = getActiveSessionByTerminal(terminalId);
   if (!session) {
     return res.status(401).json({ message: 'No existe una sesión local activa para este terminal.' });
@@ -1048,7 +1067,11 @@ function requireAllowedActors(actors) {
 
 function requirePermission(permission) {
   return (req, res, next) => {
-    const terminalId = resolveTerminalId(req.header('x-pos-terminal-id') ?? req.query?.terminalId ?? req.body?.terminalId);
+    const terminalId = getRequestTerminalId(req);
+    if (!terminalId) {
+      return res.status(400).json({ message: 'Debes enviar un identificador de terminal válido en x-pos-terminal-id para ejecutar esta acción.' });
+    }
+
     const session = getActiveSessionByTerminal(terminalId);
     if (!session) {
       return res.status(401).json({ message: 'No existe una sesión local activa para este terminal.' });
@@ -1143,6 +1166,8 @@ function mapOrderItem(row) {
 }
 
 function mapOrder(row, items) {
+  const operationalStatus = row.status === 'picked_up' ? 'ready' : row.status;
+
   return {
     id: row.id,
     number: row.number,
@@ -1153,7 +1178,7 @@ function mapOrder(row, items) {
     waiter: row.waiter,
     guests: row.guests,
     notes: row.notes ?? undefined,
-    status: row.status,
+    status: operationalStatus,
     billingStatus: row.billing_status ?? 'in_progress',
     discountCode: row.discount_code ?? undefined,
     discountType: row.discount_type ?? 'percent',
@@ -1192,7 +1217,95 @@ function getTableRows() {
     FROM dining_tables t
     LEFT JOIN pos_orders o ON o.id = t.active_order_id
     ORDER BY t.sort_order ASC, t.number ASC
-  `).all();
+  `).all().map(normalizeTableOperationalSnapshot);
+}
+
+function getPrimaryOpenOrderForTable(tableId) {
+  const row = db.prepare(`
+    SELECT id, number, total_amount, opened_at, waiter, status
+    FROM pos_orders
+    WHERE table_id = ? AND status != 'closed'
+    ORDER BY CASE status
+      WHEN 'open' THEN 0
+      WHEN 'preparing' THEN 1
+      WHEN 'ready' THEN 2
+      WHEN 'served' THEN 3
+      ELSE 4
+    END ASC, account_index ASC, opened_at ASC
+    LIMIT 1
+  `).get(tableId);
+
+  return row ?? null;
+}
+
+function normalizeTableOperationalSnapshot(row) {
+  const activeAccountCount = Number(row.active_account_count ?? 0);
+  const nextRow = { ...row };
+
+  if (activeAccountCount > 0) {
+    const fallbackOrder = (!row.active_order_id || !row.order_number || row.status === 'available' || row.status === 'cleaning')
+      ? getPrimaryOpenOrderForTable(row.id)
+      : null;
+    const effectiveOrder = fallbackOrder ?? (row.active_order_id ? {
+      id: row.active_order_id,
+      number: row.order_number,
+      total_amount: row.total_amount,
+      opened_at: row.opened_at,
+      waiter: row.waiter,
+      status: row.status,
+    } : null);
+
+    if (effectiveOrder) {
+      nextRow.active_order_id = effectiveOrder.id;
+      nextRow.order_number = effectiveOrder.number;
+      nextRow.total_amount = effectiveOrder.total_amount;
+      nextRow.opened_at = effectiveOrder.opened_at;
+      nextRow.waiter = effectiveOrder.waiter ?? row.waiter ?? null;
+      nextRow.status = 'occupied';
+
+      if (
+        row.active_order_id !== effectiveOrder.id
+        || row.status !== 'occupied'
+        || row.waiter !== (effectiveOrder.waiter ?? row.waiter ?? null)
+      ) {
+        db.prepare('UPDATE dining_tables SET status = ?, waiter = ?, active_order_id = ?, updated_at = ? WHERE id = ?').run(
+          'occupied',
+          effectiveOrder.waiter ?? row.waiter ?? null,
+          effectiveOrder.id,
+          nowIso(),
+          row.id,
+        );
+      }
+    }
+
+    return nextRow;
+  }
+
+  const expectedStatus = row.reserved_for || row.reserved_at
+    ? 'reserved'
+    : row.status === 'cleaning'
+      ? 'cleaning'
+      : 'available';
+
+  if (row.active_order_id || row.status !== expectedStatus || (expectedStatus !== 'occupied' && row.waiter)) {
+    db.prepare('UPDATE dining_tables SET status = ?, waiter = ?, active_order_id = ?, updated_at = ? WHERE id = ?').run(
+      expectedStatus,
+      expectedStatus === 'occupied' ? row.waiter ?? null : null,
+      null,
+      nowIso(),
+      row.id,
+    );
+  }
+
+  nextRow.status = expectedStatus;
+  nextRow.active_order_id = null;
+  nextRow.order_number = null;
+  nextRow.total_amount = null;
+  nextRow.opened_at = null;
+  if (expectedStatus !== 'occupied') {
+    nextRow.waiter = null;
+  }
+  return nextRow;
 }
 
 function getTablesPayload() {
@@ -1354,6 +1467,81 @@ function ensureWaiterCanOperateTable(session, table) {
   return { ok: true };
 }
 
+function getOrderTableRow(order) {
+  if (!order?.table_id) {
+    return null;
+  }
+
+  return db.prepare('SELECT * FROM dining_tables WHERE id = ?').get(order.table_id);
+}
+
+function ensureWaiterCanOperateOrder(session, order) {
+  if (!session || !order) {
+    return { ok: false, statusCode: 404, message: 'El pedido seleccionado no existe.' };
+  }
+
+  if (session.user.actor === 'administrador') {
+    return { ok: true };
+  }
+
+  return ensureWaiterCanOperateTable(session, getOrderTableRow(order));
+}
+
+function canSessionViewWaiterOrder(session, order) {
+  if (!session || !order) {
+    return false;
+  }
+
+  if (session.user.actor !== 'mesero') {
+    return true;
+  }
+
+  const ownName = session.user.name;
+  const table = getOrderTableRow(order);
+  if (!table || !table.waiter || table.waiter === ownName) {
+    return true;
+  }
+
+  if (order.waiter && order.waiter === ownName) {
+    return true;
+  }
+
+  return order.status === 'ready';
+}
+
+function resolveQrSelfOrderTarget(tableId) {
+  const accounts = db.prepare(`
+    SELECT *
+    FROM pos_orders
+    WHERE table_id = ? AND status != 'closed'
+    ORDER BY account_index ASC, opened_at ASC
+  `).all(tableId);
+
+  const eligibleAccounts = accounts.filter((account) => account.billing_status === 'in_progress' && ['open', 'preparing', 'ready'].includes(account.status));
+
+  if (eligibleAccounts.length > 1) {
+    return {
+      ok: false,
+      statusCode: 409,
+      message: 'La mesa tiene varias cuentas activas en progreso. Asigna una cuenta destino desde el POS antes de aceptar nuevos pedidos por QR.',
+    };
+  }
+
+  if (eligibleAccounts.length === 1) {
+    return { ok: true, orderId: eligibleAccounts[0].id };
+  }
+
+  if (accounts.length > 0) {
+    return {
+      ok: false,
+      statusCode: 409,
+      message: 'La mesa ya está en etapa de entrega o cobro. No se puede anexar un nuevo pedido QR a una cuenta servida o por cobrar.',
+    };
+  }
+
+  return { ok: true, orderId: null };
+}
+
 function cloneLineToOrder(targetOrderId, line, quantity) {
   const safeQuantity = Math.max(1, Number.parseInt(String(quantity ?? 0), 10) || 0);
   if (safeQuantity < 1) {
@@ -1415,6 +1603,7 @@ function resolveWaiterScopedTables(session, query = {}) {
       table.waiter === ownName
       || table.status === 'available'
       || table.status === 'reserved'
+      || getOrderById(table.orderId ?? '')?.status === 'ready'
     ));
   }
 
@@ -1441,6 +1630,24 @@ function recalculateOrder(orderId) {
     SET subtotal_amount = ?, discount_amount = ?, vat_amount = ?, serving_amount = ?, flat_total_amount = ?, total_amount = ?, updated_at = ?
     WHERE id = ?
   `).run(subtotal, discountAmount, vat, serving, flatTotal, total, nowIso(), orderId);
+}
+
+function buildReceiptPayload(orderId) {
+  const order = getOrderById(orderId);
+  if (!order) {
+    return null;
+  }
+
+  const settings = getOperationalSettings();
+  const table = order.tableId ? mapTable(getTableRows().find((row) => row.id === order.tableId)) : null;
+
+  return {
+    restaurantName: settings.restaurantName,
+    currencyCode: settings.currencyCode,
+    printedAt: nowIso(),
+    table,
+    order,
+  };
 }
 
 function appendOrderStatusHistory(orderId, fromStatus, toStatus, changedBy, source, note) {
@@ -1662,6 +1869,27 @@ app.get('/api/events', (req, res) => {
   });
 });
 
+app.get('/api', (_req, res) => {
+  res.json({
+    ok: true,
+    message: 'SQLite POS API local disponible.',
+    endpoints: {
+      health: '/api/health',
+      catalog: '/api/catalog',
+      session: '/api/session',
+    },
+  });
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'resto-pos-api',
+    timestamp: nowIso(),
+    databasePath,
+  });
+});
+
 app.get('/api/catalog', (_req, res) => {
   res.json(getCatalog());
 });
@@ -1790,7 +2018,7 @@ app.patch('/api/waiter/tables/:tableId/status', requireActivation, requirePermis
 app.get('/api/waiter/orders/active', requireActivation, requireOperationalSession, requireAllowedActors(['administrador', 'mesero', 'cajero']), (req, res) => {
   let orders = getActiveOrdersPayload().orders;
   if (req.posSession.user.actor === 'mesero') {
-    orders = orders.filter((order) => order.waiter === req.posSession.user.name);
+    orders = orders.filter((order) => canSessionViewWaiterOrder(req.posSession, order));
   }
   return res.json({ orders, storage: { databasePath } });
 });
@@ -1799,6 +2027,10 @@ app.get('/api/waiter/orders/:orderId', requireActivation, requireOperationalSess
   const order = getOrderById(req.params.orderId);
   if (!order) {
     return res.status(404).json({ message: 'El pedido solicitado no existe.' });
+  }
+
+  if (!canSessionViewWaiterOrder(req.posSession, order)) {
+    return res.status(403).json({ message: 'No puedes consultar el detalle de un pedido asignado a otro mesero fuera de la cola operativa compartida.' });
   }
 
   return res.json({
@@ -1839,6 +2071,11 @@ app.post('/api/waiter/orders/:orderId/items', requireActivation, requirePermissi
     return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
   }
 
+  const access = ensureWaiterCanOperateOrder(req.posSession, order);
+  if (!access.ok) {
+    return res.status(access.statusCode).json({ message: access.message });
+  }
+
   try {
     addItemsToOrder(order.id, [{ menuItemId: req.body?.menuItemId, quantity: req.body?.quantity, notes: req.body?.notes }]);
   } catch (error) {
@@ -1853,6 +2090,11 @@ app.patch('/api/waiter/orders/:orderId/items/:itemId', requireActivation, requir
   const order = db.prepare('SELECT id FROM pos_orders WHERE id = ?').get(req.params.orderId);
   if (!order) {
     return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
+  }
+
+  const access = ensureWaiterCanOperateOrder(req.posSession, order);
+  if (!access.ok) {
+    return res.status(access.statusCode).json({ message: access.message });
   }
 
   const line = db.prepare('SELECT * FROM pos_order_items WHERE id = ? AND order_id = ?').get(req.params.itemId, req.params.orderId);
@@ -1878,6 +2120,11 @@ app.delete('/api/waiter/orders/:orderId/items/:itemId', requireActivation, requi
     return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
   }
 
+  const access = ensureWaiterCanOperateOrder(req.posSession, order);
+  if (!access.ok) {
+    return res.status(access.statusCode).json({ message: access.message });
+  }
+
   const deletion = db.prepare('DELETE FROM pos_order_items WHERE id = ? AND order_id = ?').run(req.params.itemId, req.params.orderId);
   if (deletion.changes === 0) {
     return res.status(404).json({ message: 'La línea del pedido ya no existe.' });
@@ -1894,9 +2141,45 @@ app.post('/api/waiter/orders/:orderId/send-to-kitchen', requireActivation, requi
     return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
   }
 
-  appendOrderStatusHistory(order.id, order.status, order.status, req.posSession.user.name, 'waiter-apk', 'Pedido confirmado por mesero y enviado a cocina');
-  notifyOperationsUpdated('order-sent-to-kitchen', { actor: req.posSession.user.actor, orderId: order.id, tableId: order.table_id ?? null });
-  return res.json({ message: 'Pedido enviado a cocina para producción.', order: getOrderById(order.id), kitchenDispatch: { sentAt: nowIso(), source: 'waiter-apk' } });
+  const access = ensureWaiterCanOperateOrder(req.posSession, order);
+  if (!access.ok) {
+    return res.status(access.statusCode).json({ message: access.message });
+  }
+
+  const timestamp = nowIso();
+
+  appendOrderStatusHistory(order.id, order.status, order.status, req.posSession.user.name, 'waiter-apk', order.status === 'open'
+    ? 'Pedido confirmado por mesero y enviado a cocina. Queda pendiente de aceptación por cocina.'
+    : 'Pedido reenviado a cocina para seguimiento');
+  notifyOperationsUpdated('order-sent-to-kitchen', {
+    actor: req.posSession.user.actor,
+    orderId: order.id,
+    tableId: order.table_id ?? null,
+    fromStatus: order.status,
+    toStatus: order.status,
+  });
+  return res.json({ message: order.status === 'open' ? 'Pedido enviado a cocina. Cocina debe cambiarlo manualmente a preparación.' : 'Pedido reenviado a cocina para seguimiento.', order: getOrderById(order.id), kitchenDispatch: { sentAt: timestamp, source: 'waiter-apk' } });
+});
+
+app.post('/api/waiter/orders/:orderId/mark-served', requireActivation, requirePermission('order.edit'), requireAllowedActors(['administrador', 'mesero']), (req, res) => {
+  const order = db.prepare('SELECT * FROM pos_orders WHERE id = ?').get(req.params.orderId);
+  if (!order) {
+    return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
+  }
+
+  const access = ensureWaiterCanOperateOrder(req.posSession, order);
+  if (!access.ok) {
+    return res.status(access.statusCode).json({ message: access.message });
+  }
+
+  if (order.status !== 'ready') {
+    return res.status(409).json({ message: 'Solo puedes marcar como entregado un pedido que esté listo para entregar.' });
+  }
+
+  db.prepare('UPDATE pos_orders SET status = ?, billing_status = ?, updated_at = ? WHERE id = ?').run('served', 'payable', nowIso(), order.id);
+  appendOrderStatusHistory(order.id, order.status, 'served', req.posSession.user.name, 'waiter-apk', 'Mesero confirma entrega final en mesa y habilita cobro');
+  notifyOperationsUpdated('order-status-updated', { actor: req.posSession.user.actor, orderId: order.id, tableId: order.table_id ?? null, fromStatus: order.status, toStatus: 'served' });
+  return res.json({ message: 'Pedido marcado como entregado en mesa. Caja ya puede cobrar esta cuenta.', order: getOrderById(order.id) });
 });
 
 app.get('/api/waiter/orders/:orderId/kitchen-status', requireActivation, requireOperationalSession, requireAllowedActors(['administrador', 'mesero', 'cajero']), (req, res) => {
@@ -1927,6 +2210,10 @@ app.get('/api/waiter/orders/:orderId/accounts', requireActivation, requireOperat
   const order = db.prepare('SELECT * FROM pos_orders WHERE id = ?').get(req.params.orderId);
   if (!order) {
     return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
+  }
+
+  if (!canSessionViewWaiterOrder(req.posSession, order)) {
+    return res.status(403).json({ message: 'No puedes consultar las cuentas de un pedido asignado a otro mesero.' });
   }
 
   return res.json({ accounts: order.table_id ? getAccountsForTable(order.table_id) : [getOrderById(order.id)] });
@@ -2103,15 +2390,20 @@ app.post('/api/waiter/orders/:orderId/request-billing', requireActivation, requi
     return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
   }
 
+  const access = ensureWaiterCanOperateOrder(req.posSession, order);
+  if (!access.ok) {
+    return res.status(access.statusCode).json({ message: access.message });
+  }
+
   const alertId = createServiceAlert({
     tableId: order.tableId ?? null,
     orderId: order.id,
     type: 'account',
     source: 'pos',
-    message: `El mesero ${req.posSession.user.name} solicita cuenta o cobro para el pedido #${order.number}.`,
+    message: `El mesero ${req.posSession.user.name} solicita cobro para el pedido #${order.number}.`,
   });
 
-  return res.status(201).json({ message: 'Solicitud de cuenta enviada correctamente a caja.', serviceAlert: getServiceAlertsPayload().find((alert) => alert.id === alertId) ?? null });
+  return res.status(201).json({ message: 'Solicitud de cobro enviada correctamente a caja.', serviceAlert: getServiceAlertsPayload().find((alert) => alert.id === alertId) ?? null });
 });
 
 app.get('/api/waiter/alerts', requireActivation, requireOperationalSession, requireAllowedActors(['administrador', 'mesero', 'cajero']), (req, res) => {
@@ -2129,33 +2421,17 @@ app.get('/api/waiter/alerts', requireActivation, requireOperationalSession, requ
     return !table || !table.waiter || table.waiter === ownName;
   });
 
-  const readyOrders = getActiveOrdersPayload().orders
-    .filter((order) => order.status === 'ready')
-    .filter((order) => req.posSession.user.actor !== 'mesero' || order.waiter === ownName)
-    .map((order) => ({
-      id: `ready-${order.id}`,
-      type: 'kitchen-ready',
-      source: 'kitchen',
-      status: 'open',
-      message: `Pedido #${order.number} listo para entregar.`,
-      orderId: order.id,
-      tableId: order.tableId,
-      tableNumber: order.tableNumber,
-      createdAt: order.updatedAt,
-      updatedAt: order.updatedAt,
-    }));
-
-  return res.json({ alerts: [...readyOrders, ...alerts] });
+  return res.json({ alerts });
 });
 
 app.patch('/api/waiter/alerts/:alertId/read', requireActivation, requirePermission('order.edit'), requireAllowedActors(['administrador', 'mesero']), (req, res) => {
-  const alert = db.prepare('SELECT id FROM service_alerts WHERE id = ?').get(req.params.alertId);
+  const alert = db.prepare('SELECT id, table_id, order_id FROM service_alerts WHERE id = ?').get(req.params.alertId);
   if (!alert) {
     return res.status(404).json({ message: 'La alerta operativa ya no existe.' });
   }
 
   db.prepare('UPDATE service_alerts SET status = ?, updated_at = ? WHERE id = ?').run('resolved', nowIso(), req.params.alertId);
-  notifyOperationsUpdated('service-alert-resolved', { actor: req.posSession.user.actor, orderId: order?.id ?? null, tableId: order?.tableId ?? null });
+  notifyOperationsUpdated('service-alert-resolved', { actor: req.posSession.user.actor, orderId: alert.order_id ?? null, tableId: alert.table_id ?? null });
   return res.json({ message: 'Alerta operativa marcada como atendida.', alerts: getServiceAlertsPayload() });
 });
 
@@ -2232,7 +2508,7 @@ app.post('/api/public/qr/tables/:id/alerts', requireActivation, (req, res) => {
 
   const message = type === 'waiter'
     ? `Mesa ${String(payload.table.number).padStart(2, '0')} solicita atención de mesero.`
-    : `Mesa ${String(payload.table.number).padStart(2, '0')} solicita revisión de cuenta o cobro.`;
+    : `Mesa ${String(payload.table.number).padStart(2, '0')} solicita revisión de cobro.`;
 
   createServiceAlert({
     tableId: payload.table.id,
@@ -2262,7 +2538,12 @@ app.post('/api/public/qr/tables/:id/order', requireActivation, (req, res) => {
 
   const targetTable = db.prepare('SELECT * FROM dining_tables WHERE id = ?').get(req.params.id);
   const requestedWaiter = 'Cliente QR';
-  let orderId = targetTable.active_order_id;
+  const targetResolution = resolveQrSelfOrderTarget(targetTable.id);
+  if (!targetResolution.ok) {
+    return res.status(targetResolution.statusCode).json({ message: targetResolution.message });
+  }
+
+  let orderId = targetResolution.orderId;
 
   if (!orderId) {
     const createdAt = nowIso();
@@ -2350,7 +2631,11 @@ app.post('/api/activation/activate', (req, res) => {
 });
 
 app.get('/api/session', (req, res) => {
-  const terminalId = resolveTerminalId(req.query?.terminalId);
+  const terminalId = getRequestTerminalId(req);
+  if (!terminalId) {
+    return res.status(400).json({ message: 'Debes enviar un identificador de terminal válido para consultar la sesión local.' });
+  }
+
   return res.json({
     session: getActiveSessionByTerminal(terminalId),
     ...getUsersPayload(),
@@ -2367,7 +2652,7 @@ app.post('/api/session/login', (req, res) => {
   const userId = String(req.body?.userId ?? '').trim();
   const pin = String(req.body?.pin ?? '').trim();
 
-  if (!userId || !pin) {
+  if (!terminalId || !userId || !pin) {
     return res.status(400).json({ message: 'Debes seleccionar un usuario local e ingresar su PIN operativo.' });
   }
 
@@ -2398,10 +2683,29 @@ app.post('/api/session/login', (req, res) => {
 
 app.post('/api/session/logout', (req, res) => {
   const terminalId = resolveTerminalId(req.body?.terminalId);
+  if (!terminalId) {
+    return res.status(400).json({ message: 'Debes enviar un identificador de terminal válido para cerrar la sesión local.' });
+  }
+
   endActiveSessionByTerminal(terminalId);
   return res.json({
     message: 'Sesión local cerrada correctamente.',
     session: null,
+    ...getUsersPayload(),
+  });
+});
+
+app.patch('/api/session/profile', requireActivation, requireOperationalSession, (req, res) => {
+  const avatarUrl = String(req.body?.avatarUrl ?? '').trim() || null;
+  if (avatarUrl && avatarUrl.length > 2_500_000) {
+    return res.status(413).json({ message: 'La foto del perfil es demasiado grande. Usa una imagen JPG o PNG más liviana.' });
+  }
+
+  db.prepare('UPDATE app_users SET avatar_url = ?, updated_at = ? WHERE id = ?').run(avatarUrl, nowIso(), req.posSession.user.id);
+
+  return res.json({
+    message: avatarUrl ? 'Foto de perfil guardada correctamente.' : 'Foto de perfil eliminada correctamente.',
+    session: getActiveSessionByTerminal(req.posSession.terminalId),
     ...getUsersPayload(),
   });
 });
@@ -2436,6 +2740,7 @@ app.post('/api/users', requireActivation, requirePermission('staff.manage'), (re
   const roleId = String(req.body?.roleId ?? '').trim();
   const pin = String(req.body?.pin ?? '').trim();
   const shiftLabel = String(req.body?.shiftLabel ?? '').trim() || null;
+  const avatarUrl = String(req.body?.avatarUrl ?? '').trim() || null;
 
   if (!name || !email || !roleId || !pin) {
     return res.status(400).json({ message: 'Nombre, correo, rol y PIN son obligatorios para crear personal.' });
@@ -2453,7 +2758,7 @@ app.post('/api/users', requireActivation, requirePermission('staff.manage'), (re
 
   const userId = `usr-${slugify(name) || Date.now()}`;
   const timestamp = nowIso();
-  insertAppUser.run(userId, name, email, roleId, 'active', hashPin(pin), shiftLabel, timestamp, timestamp);
+  insertAppUser.run(userId, name, email, roleId, 'active', hashPin(pin), shiftLabel, avatarUrl, timestamp, timestamp);
   return res.status(201).json({ message: 'Usuario operativo creado correctamente.', session: req.posSession ?? null, ...getUsersPayload() });
 });
 
@@ -2469,6 +2774,7 @@ app.patch('/api/users/:id', requireActivation, requirePermission('staff.manage')
   const status = String(req.body?.status ?? user.status).trim();
   const pin = String(req.body?.pin ?? '').trim();
   const shiftLabel = req.body?.shiftLabel === undefined ? user.shift_label : (String(req.body?.shiftLabel ?? '').trim() || null);
+  const avatarUrl = req.body?.avatarUrl === undefined ? user.avatar_url : (String(req.body?.avatarUrl ?? '').trim() || null);
 
   if (!name || !email || !roleId) {
     return res.status(400).json({ message: 'Nombre, correo y rol son obligatorios para actualizar el personal.' });
@@ -2490,22 +2796,22 @@ app.patch('/api/users/:id', requireActivation, requirePermission('staff.manage')
 
   db.prepare(`
     UPDATE app_users
-    SET name = ?, email = ?, role_id = ?, status = ?, pin_hash = ?, shift_label = ?, updated_at = ?
+    SET name = ?, email = ?, role_id = ?, status = ?, pin_hash = ?, shift_label = ?, avatar_url = ?, updated_at = ?
     WHERE id = ?
-  `).run(name, email, roleId, status, pin ? hashPin(pin) : user.pin_hash, shiftLabel, nowIso(), user.id);
+  `).run(name, email, roleId, status, pin ? hashPin(pin) : user.pin_hash, shiftLabel, avatarUrl, nowIso(), user.id);
 
-  return res.json({ message: 'Usuario operativo actualizado correctamente.', session: req.posSession ?? null, ...getUsersPayload() });
+  return res.json({ message: 'Usuario operativo actualizado correctamente.', session: getActiveSessionByTerminal(getRequestTerminalId(req)) ?? req.posSession ?? null, ...getUsersPayload() });
 });
 
-app.get('/api/settings', (_req, res) => {
+app.get('/api/settings', requireActivation, requireOperationalSession, requireAllowedActors(['administrador', 'mesero', 'cocina', 'cajero', 'contador']), (_req, res) => {
   res.json(getOperationalSettings());
 });
 
-app.get('/api/design-theme', (_req, res) => {
+app.get('/api/design-theme', requireActivation, requireOperationalSession, requireAllowedActors(['administrador', 'mesero', 'cocina', 'cajero', 'contador']), (_req, res) => {
   res.json(getDesignThemeSettings());
 });
 
-app.patch('/api/settings', (req, res) => {
+app.patch('/api/settings', requireActivation, requirePermission('settings.manage'), (req, res) => {
   const nextRestaurantName = String(req.body?.restaurantName ?? DEFAULT_OPERATIONAL_SETTINGS.restaurantName).trim() || DEFAULT_OPERATIONAL_SETTINGS.restaurantName;
   const nextCurrencyCode = String(req.body?.currencyCode ?? DEFAULT_OPERATIONAL_SETTINGS.currencyCode).trim().toUpperCase() || DEFAULT_OPERATIONAL_SETTINGS.currencyCode;
   const vatRate = Number(req.body?.vatRate ?? DEFAULT_OPERATIONAL_SETTINGS.vatRate);
@@ -2545,7 +2851,7 @@ app.patch('/api/settings', (req, res) => {
   return res.json(getOperationalSettings());
 });
 
-app.patch('/api/design-theme', (req, res) => {
+app.patch('/api/design-theme', requireActivation, requirePermission('settings.manage'), (req, res) => {
   const mode = req.body?.mode === 'dark' ? 'dark' : 'light';
   const current = getDesignThemeSettings();
   const nextLight = safeParseThemeVars(JSON.stringify(req.body?.light ?? current.light), DEFAULT_DESIGN_THEME.light);
@@ -2566,12 +2872,12 @@ app.patch('/api/design-theme', (req, res) => {
   return res.json(getDesignThemeSettings());
 });
 
-app.post('/api/catalog/reset', (_req, res) => {
+app.post('/api/catalog/reset', requireActivation, requirePermission('catalog.manage'), (_req, res) => {
   resetCatalogData();
   res.json({ message: 'Se restauró el catálogo base en SQLite.', ...getCatalog() });
 });
 
-app.post('/api/categories', (req, res) => {
+app.post('/api/categories', requireActivation, requirePermission('catalog.manage'), (req, res) => {
   const label = String(req.body?.label ?? '').trim();
   const emoji = String(req.body?.emoji ?? '').trim() || '🍽️';
 
@@ -2594,7 +2900,7 @@ app.post('/api/categories', (req, res) => {
   return res.json({ message: 'Categoría agregada correctamente.', ...getCatalog() });
 });
 
-app.put('/api/categories/:id', (req, res) => {
+app.put('/api/categories/:id', requireActivation, requirePermission('catalog.manage'), (req, res) => {
   const id = req.params.id;
   const label = String(req.body?.label ?? '').trim();
   const emoji = String(req.body?.emoji ?? '').trim() || '🍽️';
@@ -2617,7 +2923,7 @@ app.put('/api/categories/:id', (req, res) => {
   return res.json({ message: 'Categoría actualizada correctamente.', ...getCatalog() });
 });
 
-app.delete('/api/categories/:id', (req, res) => {
+app.delete('/api/categories/:id', requireActivation, requirePermission('catalog.manage'), (req, res) => {
   const id = req.params.id;
   const totalCategories = countCategories.get().total;
   if (totalCategories <= 1) {
@@ -2637,7 +2943,7 @@ app.delete('/api/categories/:id', (req, res) => {
   return res.json({ message: 'Categoría eliminada.', ...getCatalog() });
 });
 
-app.post('/api/categories/reorder', (req, res) => {
+app.post('/api/categories/reorder', requireActivation, requirePermission('catalog.manage'), (req, res) => {
   const orderedIds = req.body?.orderedIds;
   validateCompleteReorder('categories', orderedIds);
 
@@ -2650,7 +2956,7 @@ app.post('/api/categories/reorder', (req, res) => {
   return res.json({ message: 'Orden de categorías actualizado.', ...getCatalog() });
 });
 
-app.post('/api/items', (req, res) => {
+app.post('/api/items', requireActivation, requirePermission('catalog.manage'), (req, res) => {
   const item = req.body ?? {};
 
   if (!String(item.name ?? '').trim()) {
@@ -2684,7 +2990,7 @@ app.post('/api/items', (req, res) => {
   return res.json({ message: 'Plato agregado al menú SQLite.', ...getCatalog() });
 });
 
-app.put('/api/items/:id', (req, res) => {
+app.put('/api/items/:id', requireActivation, requirePermission('catalog.manage'), (req, res) => {
   const id = req.params.id;
   const item = req.body ?? {};
   const existing = db.prepare('SELECT id, sort_order FROM menu_items WHERE id = ?').get(id);
@@ -2714,7 +3020,7 @@ app.put('/api/items/:id', (req, res) => {
   return res.json({ message: 'Plato actualizado correctamente en SQLite.', ...getCatalog() });
 });
 
-app.delete('/api/items/:id', (req, res) => {
+app.delete('/api/items/:id', requireActivation, requirePermission('catalog.manage'), (req, res) => {
   const deletion = db.prepare('DELETE FROM menu_items WHERE id = ?').run(req.params.id);
   if (deletion.changes === 0) {
     return res.status(404).json({ message: 'El plato que intentas eliminar no existe.' });
@@ -2723,7 +3029,7 @@ app.delete('/api/items/:id', (req, res) => {
   return res.json({ message: 'Plato eliminado del catálogo SQLite.', ...getCatalog() });
 });
 
-app.post('/api/items/reorder', (req, res) => {
+app.post('/api/items/reorder', requireActivation, requirePermission('catalog.manage'), (req, res) => {
   const orderedIds = req.body?.orderedIds;
   validateCompleteReorder('menu_items', orderedIds);
 
@@ -2736,11 +3042,11 @@ app.post('/api/items/reorder', (req, res) => {
   return res.json({ message: 'Orden del catálogo actualizado.', ...getCatalog() });
 });
 
-app.get('/api/tables', (_req, res) => {
+app.get('/api/tables', requireActivation, requireOperationalSession, requireAllowedActors(['administrador', 'mesero', 'cocina', 'cajero']), (_req, res) => {
   res.json(getTablesPayload());
 });
 
-app.post('/api/tables', (req, res) => {
+app.post('/api/tables', requireActivation, requirePermission('table.create'), (req, res) => {
   const nextNumber = (db.prepare('SELECT COALESCE(MAX(number), 0) as maxNumber FROM dining_tables').get().maxNumber ?? 0) + 1;
   const nextSortOrder = (db.prepare('SELECT COALESCE(MAX(sort_order), -1) as maxSortOrder FROM dining_tables').get().maxSortOrder ?? -1) + 1;
   const seats = Number.parseInt(String(req.body?.seats ?? 4), 10);
@@ -2759,7 +3065,7 @@ app.post('/api/tables', (req, res) => {
   return res.json({ message: 'Mesa creada correctamente.', table: mappedTable, storage: { databasePath } });
 });
 
-app.post('/api/tables/reorder', (req, res) => {
+app.post('/api/tables/reorder', requireActivation, requirePermission('table.reorder'), (req, res) => {
   const orderedIds = req.body?.orderedIds;
   if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
     return res.status(400).json({ message: 'Debes enviar el orden completo de las mesas.' });
@@ -2783,7 +3089,7 @@ app.post('/api/tables/reorder', (req, res) => {
   return res.json({ message: 'Plano de mesas reordenado correctamente.' });
 });
 
-app.get('/api/tables/:id/active-order', (req, res) => {
+app.get('/api/tables/:id/active-order', requireActivation, requirePermission('screen.tables'), (req, res) => {
   const table = db.prepare('SELECT * FROM dining_tables WHERE id = ?').get(req.params.id);
   if (!table) {
     return res.status(404).json({ message: 'La mesa solicitada no existe.' });
@@ -2801,7 +3107,7 @@ app.get('/api/tables/:id/active-order', (req, res) => {
   return res.json({ table: mappedTable, order, accounts, storage: { databasePath } });
 });
 
-app.get('/api/tables/:id/accounts', (req, res) => {
+app.get('/api/tables/:id/accounts', requireActivation, requirePermission('screen.tables'), (req, res) => {
   const table = db.prepare('SELECT * FROM dining_tables WHERE id = ?').get(req.params.id);
   if (!table) {
     return res.status(404).json({ message: 'La mesa solicitada no existe.' });
@@ -2817,10 +3123,14 @@ app.get('/api/tables/:id/accounts', (req, res) => {
   return res.json({ table: mapTable(getTableRows().find((row) => row.id === req.params.id)), accounts, storage: { databasePath } });
 });
 
-app.post('/api/tables/:id/open-order', (req, res) => {
+app.post('/api/tables/:id/open-order', requireActivation, requirePermission('table.open'), (req, res) => {
   const table = db.prepare('SELECT * FROM dining_tables WHERE id = ?').get(req.params.id);
   if (!table) {
     return res.status(404).json({ message: 'La mesa seleccionada no existe.' });
+  }
+
+  if (table.status === 'cleaning') {
+    return res.status(409).json({ message: 'La mesa está en limpieza y no puede recibir pedidos todavía.' });
   }
 
   if (table.active_order_id) {
@@ -2943,15 +3253,7 @@ app.post('/api/tables/:id/close-order', requireActivation, requirePermission('or
     return res.status(409).json({ message: 'La mesa no tiene un pedido activo para cerrar.' });
   }
 
-  const timestamp = nowIso();
-  const currentOrder = db.prepare('SELECT status, waiter FROM pos_orders WHERE id = ?').get(table.active_order_id);
-  db.prepare('UPDATE pos_orders SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?').run('closed', timestamp, timestamp, table.active_order_id);
-  db.prepare('UPDATE dining_tables SET status = ?, active_order_id = ?, waiter = ?, reserved_for = ?, reserved_at = ?, updated_at = ? WHERE id = ?').run('available', null, null, null, null, timestamp, table.id);
-  appendOrderStatusHistory(table.active_order_id, currentOrder?.status ?? 'open', 'closed', currentOrder?.waiter ?? null, 'pos', 'Cierre de pedido y liberación de mesa');
-
-  const mappedTable = mapTable(getTableRows().find((row) => row.id === req.params.id));
-  notifyOperationsUpdated('order-closed');
-  return res.json({ message: 'Pedido cerrado y mesa liberada.', table: mappedTable, order: null, storage: { databasePath } });
+  return res.status(409).json({ message: 'El cierre manual está deshabilitado. El pedido solo se cierra automáticamente al cobrar una cuenta servida.' });
 });
 
 app.post('/api/orders/:id/accounts', requireActivation, requirePermission('order.split-account'), (req, res) => {
@@ -3047,14 +3349,14 @@ app.post('/api/orders/:id/pay', requireActivation, requirePermission('order.pay'
     return res.status(409).json({ message: 'Solo puedes cobrar cuentas que estén por cobrar.' });
   }
 
+  if (order.status !== 'served') {
+    return res.status(409).json({ message: 'Solo puedes cobrar un pedido que ya fue entregado en mesa.' });
+  }
+
   const settings = getOperationalSettings();
   const timestamp = nowIso();
 
-  db.prepare('UPDATE pos_orders SET billing_status = ?, paid_at = ?, updated_at = ? WHERE id = ?').run('paid', timestamp, timestamp, order.id);
-
-  if (settings.autoCloseAccounts) {
-    db.prepare('UPDATE pos_orders SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?').run('closed', timestamp, timestamp, order.id);
-  }
+  db.prepare('UPDATE pos_orders SET billing_status = ?, status = ?, paid_at = ?, closed_at = ?, updated_at = ? WHERE id = ?').run('paid', 'closed', timestamp, timestamp, timestamp, order.id);
 
   const remainingOpenAccounts = db.prepare(`
     SELECT COUNT(*) as total
@@ -3062,7 +3364,7 @@ app.post('/api/orders/:id/pay', requireActivation, requirePermission('order.pay'
     WHERE table_id = ? AND status != 'closed' AND id != ?
   `).get(order.table_id, order.id).total;
 
-  if (settings.autoCloseAccounts && remainingOpenAccounts === 0 && order.table_id) {
+  if (remainingOpenAccounts === 0 && order.table_id) {
     db.prepare('UPDATE dining_tables SET status = ?, active_order_id = ?, waiter = ?, reserved_for = ?, reserved_at = ?, updated_at = ? WHERE id = ?').run('available', null, null, null, null, timestamp, order.table_id);
   } else if (order.table_id) {
     const nextActiveAccount = db.prepare(`
@@ -3075,12 +3377,12 @@ app.post('/api/orders/:id/pay', requireActivation, requirePermission('order.pay'
     db.prepare('UPDATE dining_tables SET active_order_id = ?, updated_at = ? WHERE id = ?').run(nextActiveAccount?.id ?? null, timestamp, order.table_id);
   }
 
-  appendOrderStatusHistory(order.id, order.status, settings.autoCloseAccounts ? 'closed' : order.status, order.waiter ?? null, 'pos', 'Cobro procesado en caja');
-  notifyOperationsUpdated('order-paid');
-  return res.json({ message: settings.autoCloseAccounts ? 'Pago registrado y cuenta cerrada.' : 'Pago registrado correctamente.', order: getOrderById(order.id) });
+  appendOrderStatusHistory(order.id, order.status, 'closed', order.waiter ?? null, 'pos', settings.printReceipts ? 'Cobro procesado en caja con impresión automática.' : 'Cobro procesado en caja.');
+  notifyOperationsUpdated('order-paid', { actor: req.posSession.user.actor, orderId: order.id, tableId: order.table_id ?? null });
+  return res.json({ message: settings.printReceipts ? 'Pago registrado, cuenta cerrada e impresión preparada automáticamente.' : 'Pago registrado y cuenta cerrada.', order: getOrderById(order.id), receipt: settings.printReceipts ? buildReceiptPayload(order.id) : null });
 });
 
-app.get('/api/orders/active', (_req, res) => {
+app.get('/api/orders/active', requireActivation, requireOperationalSession, requireAllowedActors(['administrador', 'mesero', 'cajero', 'cocina']), (_req, res) => {
   return res.json(getActiveOrdersPayload());
 });
 
@@ -3165,14 +3467,14 @@ app.patch('/api/orders/:id/guests', requireActivation, requirePermission('order.
   return res.json({ message: 'Comensales actualizados.', order: getOrderById(order.id) });
 });
 
-app.patch('/api/orders/:id/status', requireActivation, requirePermission('kitchen.advance'), (req, res) => {
+app.patch('/api/orders/:id/status', requireActivation, requirePermission('kitchen.advance'), requireAllowedActors(['administrador', 'cocina']), (req, res) => {
   const order = db.prepare('SELECT * FROM pos_orders WHERE id = ?').get(req.params.id);
   if (!order) {
     return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
   }
 
   const nextStatus = String(req.body?.status ?? '');
-  const allowedStatuses = ['open', 'preparing', 'ready', 'served'];
+  const allowedStatuses = ['open', 'preparing', 'ready'];
   if (!allowedStatuses.includes(nextStatus)) {
     return res.status(400).json({ message: 'El estado operativo solicitado no es válido para cocina.' });
   }
@@ -3180,7 +3482,7 @@ app.patch('/api/orders/:id/status', requireActivation, requirePermission('kitche
   const transitionMap = {
     open: ['preparing'],
     preparing: ['ready'],
-    ready: ['served'],
+    ready: [],
     served: [],
   };
 
@@ -3195,7 +3497,7 @@ app.patch('/api/orders/:id/status', requireActivation, requirePermission('kitche
 
   db.prepare('UPDATE pos_orders SET status = ?, billing_status = ?, updated_at = ? WHERE id = ?').run(nextStatus, nextBillingStatus, nowIso(), order.id);
   appendOrderStatusHistory(order.id, order.status, nextStatus, order.waiter ?? null, 'kitchen', 'Cambio de estado operativo de cocina');
-  notifyOperationsUpdated('order-status-updated');
+  notifyOperationsUpdated('order-status-updated', { actor: req.posSession.user.actor, orderId: order.id, tableId: order.table_id ?? null, fromStatus: order.status, toStatus: nextStatus });
   return res.json({ message: 'Estado del pedido actualizado.', order: getOrderById(order.id) });
 });
 

@@ -1,0 +1,7 @@
+tunnel: REEMPLAZAR_CON_TUNNEL_ID
+credentials-file: C:\Users\cbonelo\.cloudflared\REEMPLAZAR_CON_TUNNEL_ID.json
+
+ingress:
+  - hostname: api.cristianbonelo.com
+    service: http://127.0.0.1:3456
+  - service: http_status:404

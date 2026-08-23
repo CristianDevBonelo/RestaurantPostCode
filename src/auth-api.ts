@@ -1,5 +1,6 @@
 import type { ActivationStatus, LocalRole, LocalSession, LocalUser, PermissionKey } from './types';
 import { getTerminalId } from './terminal-id';
+import { resolveApiBase } from './api-base';
 
 interface SessionResponseBody {
   activation: ActivationStatus;
@@ -21,27 +22,13 @@ export class AuthApiError extends Error {
   }
 }
 
-function resolveApiBase() {
-  if (typeof window === 'undefined') {
-    return 'http://127.0.0.1:3456/api';
-  }
-
-  const envBase = import.meta.env.VITE_MENU_API_URL;
-  if (typeof envBase === 'string' && envBase.trim()) {
-    return envBase.replace(/\/$/, '');
-  }
-
-  return 'http://127.0.0.1:3456/api';
-}
-
-const API_BASE = resolveApiBase();
-
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   const terminalId = getTerminalId();
 
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    const apiBase = resolveApiBase();
+    response = await fetch(`${apiBase}${path}`, {
       headers: {
         'Content-Type': 'application/json',
         'x-pos-terminal-id': terminalId,
@@ -105,6 +92,13 @@ export async function logoutLocalSession() {
   });
 }
 
+export async function updateLocalSessionProfile(input: { avatarUrl?: string }) {
+  return request<SessionResponseBody>('/session/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+}
+
 export async function createLocalRole(input: { name: string; actor: LocalRole['actor']; permissions: PermissionKey[] }) {
   return request<SessionResponseBody>('/roles', {
     method: 'POST',
@@ -112,14 +106,14 @@ export async function createLocalRole(input: { name: string; actor: LocalRole['a
   });
 }
 
-export async function createLocalUser(input: { name: string; email: string; roleId: string; pin: string; shiftLabel?: string }) {
+export async function createLocalUser(input: { name: string; email: string; roleId: string; pin: string; shiftLabel?: string; avatarUrl?: string }) {
   return request<SessionResponseBody>('/users', {
     method: 'POST',
     body: JSON.stringify(input),
   });
 }
 
-export async function updateLocalUser(userId: string, input: { name: string; email: string; roleId: string; pin?: string; status: LocalUser['status']; shiftLabel?: string }) {
+export async function updateLocalUser(userId: string, input: { name: string; email: string; roleId: string; pin?: string; status: LocalUser['status']; shiftLabel?: string; avatarUrl?: string }) {
   return request<SessionResponseBody>(`/users/${userId}`, {
     method: 'PATCH',
     body: JSON.stringify(input),

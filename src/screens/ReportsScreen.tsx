@@ -121,7 +121,7 @@ export default function ReportsScreen() {
   });
 
   return (
-    <div className="flex-1 overflow-y-auto" style={{ background: 'var(--bg-base)' }}>
+    <div className="app-scroll flex-1" style={{ background: 'var(--bg-base)' }}>
       {/* Header */}
       <div className="sticky top-0 z-10 px-6 py-4 border-b flex items-center justify-between" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}>
         <div>
@@ -240,7 +240,7 @@ export default function ReportsScreen() {
             <div className="space-y-3">
               {SAMPLE_ORDERS.map(order => {
                 const total = order.items.reduce((s, i) => s + i.item.price * i.quantity, 0);
-                const statusColor = order.status === 'served' ? 'var(--success)' : order.status === 'ready' ? 'var(--info)' : order.status === 'preparing' ? 'var(--warning)' : 'var(--text-muted)';
+                const statusColor = order.status === 'served' ? 'var(--success)' : order.status === 'ready' ? 'var(--accent)' : order.status === 'preparing' ? 'var(--warning)' : 'var(--text-muted)';
                 const statusLabel = order.status === 'served' ? 'entregado' : order.status === 'ready' ? 'listo' : order.status === 'preparing' ? 'preparando' : 'pendiente';
                 return (
                   <div key={order.id} className="flex items-center gap-3">

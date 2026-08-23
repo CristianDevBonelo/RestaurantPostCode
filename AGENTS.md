@@ -1,6 +1,6 @@
-# figma-make-app
+# sistema-restaurante
 
-Proyecto con React + Vite + Tailwind CSS ejecutándose dentro de Figma Make.
+Proyecto con React + Vite + Tailwind CSS para el sistema POS del restaurante.
 
 ## Servidor de desarrollo
 
@@ -18,7 +18,7 @@ Esta es la estructura canónica del proyecto. Comienza por los archivos relevant
 - `src/index.css` - Punto de entrada global de CSS e import de Tailwind CSS v4.
 - `index.html` - Shell HTML de Vite que contiene `#root` y carga `src/main.tsx`.
 - `package.json` - Dependencias del proyecto y scripts de compilación, desarrollo, vista previa y formato.
-- `vite.config.ts` - Configuración de Vite con React, Tailwind CSS v4, plugins de Figma Make y alias `@` para `src`.
+- `vite.config.ts` - Configuración de Vite con React, Tailwind CSS v4 y alias `@` para `src`.
 - `.mise.toml` - Versiones de herramientas para Node.js y pnpm.
 
 ## Dependencias

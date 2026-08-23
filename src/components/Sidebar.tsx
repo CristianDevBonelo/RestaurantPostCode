@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { OperationalActor, Screen } from '../types';
 import {
   IconMenu, IconGrid, IconTable, IconReport,
@@ -14,9 +15,9 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'pos',           icon: <IconGrid size={20} />,    label: 'POS / Pedidos', allowedActors: ['administrador', 'mesero', 'cajero'] },
+  { id: 'pos',           icon: <IconGrid size={20} />,    label: 'POS / Pedidos', allowedActors: ['administrador', 'cajero'] },
   { id: 'tables',        icon: <IconTable size={20} />,   label: 'Mesas', allowedActors: ['administrador', 'mesero', 'cajero'] },
-  { id: 'kitchen',       icon: <IconKitchen size={20} />, label: 'Cocina', allowedActors: ['administrador', 'cocina', 'mesero'] },
+  { id: 'kitchen',       icon: <IconKitchen size={20} />, label: 'Cocina', allowedActors: ['administrador', 'cocina'] },
   { id: 'reports',       icon: <IconReport size={20} />,  label: 'Reportes', dividerBefore: true, allowedActors: ['administrador', 'cajero', 'contador'] },
   { id: 'settings',      icon: <IconSettings size={20} />,label: 'Configuración', allowedActors: ['administrador'] },
   { id: 'design-system', icon: <IconDesign size={20} />,  label: 'Sistema de Diseño', allowedActors: ['administrador'] },
@@ -35,6 +36,8 @@ interface SidebarProps {
 
 export default function Sidebar({ current, onNav, dark, onToggleDark, actor, kitchenAlerts, billingAlerts }: SidebarProps) {
   const visibleItems = NAV_ITEMS.filter((item) => !item.allowedActors || item.allowedActors.includes(actor));
+  const homeScreen = visibleItems[0]?.id ?? 'pos';
+  const handledTouchToggleRef = useRef(false);
 
   return (
     <aside
@@ -43,13 +46,14 @@ export default function Sidebar({ current, onNav, dark, onToggleDark, actor, kit
         width: 'var(--sidebar-w)',
         background: 'var(--bg-sidebar)',
         borderRight: '1px solid var(--border)',
-        height: '100vh',
+        height: '100%',
+        minHeight: '100%',
       }}
     >
       {/* Hamburger */}
       <button
-        onClick={() => onNav('pos')}
-        className="w-10 h-10 flex items-center justify-center rounded-xl mb-5 transition-all duration-150 hover:brightness-110"
+        onClick={() => onNav(homeScreen)}
+        className="w-11 h-11 flex items-center justify-center rounded-xl mb-5 transition-all duration-150 hover:brightness-110 touch-manipulation"
         style={{ color: 'var(--text-muted)' }}
         title="Ir al módulo principal de pedidos"
       >
@@ -57,7 +61,7 @@ export default function Sidebar({ current, onNav, dark, onToggleDark, actor, kit
       </button>
 
       {/* Nav items */}
-      <nav className="flex flex-col items-center gap-1 flex-1 w-full px-2">
+      <nav className="flex flex-col items-center gap-1 flex-1 w-full px-2 pt-3">
         {visibleItems.map((item) => {
           const active = current === item.id;
           const badgeCount = item.id === 'kitchen'
@@ -73,7 +77,7 @@ export default function Sidebar({ current, onNav, dark, onToggleDark, actor, kit
               <button
                 onClick={() => onNav(item.id)}
                 title={item.label}
-                className="relative w-full h-10 flex items-center justify-center rounded-xl transition-all duration-150 group"
+                className="relative w-full h-11 flex items-center justify-center rounded-xl transition-all duration-150 group touch-manipulation"
                 style={{
                   background: active ? 'var(--accent-subtle)' : 'transparent',
                   color: active ? 'var(--accent)' : 'var(--text-muted)',
@@ -109,12 +113,26 @@ export default function Sidebar({ current, onNav, dark, onToggleDark, actor, kit
 
       {/* Dark mode toggle */}
       <button
-        onClick={onToggleDark}
-        className="w-10 h-10 flex items-center justify-center rounded-xl transition-all duration-150 hover:brightness-110"
+        type="button"
+        onPointerDown={(event) => {
+          if (event.pointerType === 'touch') {
+            event.preventDefault();
+            handledTouchToggleRef.current = true;
+            onToggleDark();
+          }
+        }}
+        onClick={() => {
+          if (handledTouchToggleRef.current) {
+            handledTouchToggleRef.current = false;
+            return;
+          }
+          onToggleDark();
+        }}
+        className="mb-7 flex h-12 w-12 items-center justify-center rounded-xl transition-all duration-150 hover:brightness-110 touch-manipulation"
         style={{ color: 'var(--text-muted)' }}
         title={dark ? 'Modo claro' : 'Modo oscuro'}
       >
-        {dark ? <IconSun size={18} /> : <IconMoon size={18} />}
+        {dark ? <IconSun size={20} /> : <IconMoon size={20} />}
       </button>
     </aside>
   );

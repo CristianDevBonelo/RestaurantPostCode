@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { useEffect, useMemo, useState } from 'react';
 import type { CartItem, Category, PosOrder, PublicQrTablePayload, TableStatus } from '../types';
 import {
@@ -7,6 +8,7 @@ import {
   IconHome,
   IconKitchen,
   IconMinus,
+  IconMic,
   IconPlus,
   IconSearch,
   IconShoppingCart,
@@ -18,11 +20,48 @@ import {
 } from '../components/Icons';
 import { formatCurrency } from '../currency';
 import { useNavigation } from '../navigation';
-import { Badge, Button, Card, Modal, Select } from '../components/ui';
+import { Badge, Button, Card, Input, Modal, Select } from '../components/ui';
 import type { MobileTab } from '../types';
 import { createPublicQrAlert, createPublicQrOrder, fetchPublicQrTable } from '../operations-api';
 import { useWaiter } from '../waiter';
 import { useAuth } from '../auth';
+import { useNotifications } from '../notifications';
+import { clearStoredMobileApiBase, getStoredMobileApiBase, normalizeApiBase, probeApiBase, resolveApiBase, setStoredMobileApiBase, suggestLocalApiBase } from '../api-base';
+import { formatAlertAge, formatAlertLocation, getAlertVisualTone, primeMobileAudio, sortOperationalAlerts, triggerMobileAlertFeedback } from '../mobile-alerts';
+import { isVoiceSearchSupported, startVoiceSearch } from '../voice-search';
+
+function MobileAlertCard({
+  alert,
+  actionLabel,
+  onAction,
+}: {
+  alert: { id: string; type: string; source: string; message: string; createdAt: string; tableName?: string; tableNumber?: number };
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
+  const tone = getAlertVisualTone(alert);
+
+  return (
+    <div className="rounded-[12px] border px-3 py-3 space-y-2" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={tone.badge} size="sm">{tone.label}</Badge>
+            <Badge variant="muted" size="sm">{tone.priority}</Badge>
+          </div>
+          <p className="mt-2 text-[11px] font-semibold leading-snug" style={{ color: 'var(--text-primary)' }}>{alert.message}</p>
+        </div>
+        {onAction && actionLabel && (
+          <Button size="xs" variant="secondary" onClick={onAction}>{actionLabel}</Button>
+        )}
+      </div>
+      <div className="flex items-center justify-between gap-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+        <span>{formatAlertLocation(alert)}</span>
+        <span>{formatAlertAge(alert.createdAt)}</span>
+      </div>
+    </div>
+  );
+}
 
 function readQrParams() {
   if (typeof window === 'undefined') {
@@ -42,6 +81,16 @@ function readQrParams() {
 }
 
 function PhoneFrame({ children }: { children: React.ReactNode }) {
+  if (Capacitor.isNativePlatform()) {
+    return (
+      <div className="min-h-screen w-full overflow-hidden" style={{ background: 'var(--bg-base)' }}>
+        <div className="flex min-h-screen w-full flex-col overflow-hidden">
+          {children}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 flex items-center justify-center p-6 overflow-auto" style={{ background: 'var(--bg-base)' }}>
       <div className="flex flex-col items-center gap-3">
@@ -75,6 +124,7 @@ function PhoneFrame({ children }: { children: React.ReactNode }) {
 }
 
 function PublicQrScreen() {
+  const { notify, notifyResult } = useNotifications();
   const [payload, setPayload] = useState<PublicQrTablePayload | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -86,6 +136,7 @@ function PublicQrScreen() {
   const loadPayload = async () => {
     if (!qrParams.tableId) {
       setMessage('El código QR no tiene una mesa asociada válida.');
+      notify('error', 'El código QR no tiene una mesa asociada válida.', { title: 'QR inválido' });
       setIsLoading(false);
       return;
     }
@@ -98,7 +149,9 @@ function PublicQrScreen() {
       setMessage(response.settings.welcomeMessage);
     } catch (error) {
       setPayload(null);
-      setMessage(error instanceof Error ? error.message : 'No se pudo cargar la experiencia QR de la mesa.');
+      const nextMessage = error instanceof Error ? error.message : 'No se pudo cargar la experiencia QR de la mesa.';
+      setMessage(nextMessage);
+      notify('error', nextMessage, { title: 'Error de carga QR' });
     } finally {
       setIsLoading(false);
     }
@@ -133,9 +186,11 @@ function PublicQrScreen() {
       .filter((entry) => entry.quantity > 0));
   };
 
+  const publicMenu = payload?.menu ?? [];
+  const publicAccounts = payload?.accounts ?? [];
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const cartTotal = cart.reduce((sum, entry) => sum + (entry.item.price * entry.quantity), 0);
-  const currentAccount = payload?.activeOrder ?? payload?.accounts[0] ?? null;
+  const currentAccount = payload?.activeOrder ?? publicAccounts[0] ?? null;
 
   const handleAlert = async (type: 'waiter' | 'account') => {
     if (!payload) {
@@ -146,9 +201,13 @@ function PublicQrScreen() {
     try {
       const response = await createPublicQrAlert(payload.table.id, type);
       setMessage(response.message);
+      await triggerMobileAlertFeedback('confirmation');
+      notifyResult({ ok: true, message: response.message }, { successTitle: type === 'waiter' ? 'Mesero solicitado' : 'Cuenta solicitada' });
       await loadPayload();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'No se pudo enviar la solicitud desde el QR.');
+      const nextMessage = error instanceof Error ? error.message : 'No se pudo enviar la solicitud desde el QR.';
+      setMessage(nextMessage);
+      notifyResult({ ok: false, message: nextMessage }, { errorTitle: 'Error de solicitud QR' });
     } finally {
       setIsSubmitting(false);
     }
@@ -160,7 +219,9 @@ function PublicQrScreen() {
     }
 
     if (cart.length === 0) {
-      setMessage('Agrega al menos un producto antes de enviar el pedido.');
+      const nextMessage = 'Agrega al menos un producto antes de enviar el pedido.';
+      setMessage(nextMessage);
+      notifyResult({ ok: false, message: nextMessage }, { errorTitle: 'Pedido incompleto' });
       return;
     }
 
@@ -169,10 +230,14 @@ function PublicQrScreen() {
       const response = await createPublicQrOrder(payload.table.id, cart.map((entry) => ({ menuItemId: entry.item.id, quantity: entry.quantity })));
       setCart([]);
       setMessage(response.message);
+      await triggerMobileAlertFeedback('confirmation');
+      notifyResult({ ok: true, message: response.message }, { successTitle: 'Pedido enviado' });
       await loadPayload();
       setTab('account');
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'No se pudo enviar el pedido desde el QR.');
+      const nextMessage = error instanceof Error ? error.message : 'No se pudo enviar el pedido desde el QR.';
+      setMessage(nextMessage);
+      notifyResult({ ok: false, message: nextMessage }, { errorTitle: 'Error al enviar pedido' });
     } finally {
       setIsSubmitting(false);
     }
@@ -218,7 +283,12 @@ function PublicQrScreen() {
 
           {!isLoading && payload && tab === 'menu' && (
             <div className="space-y-3">
-              {payload.menu.map((item) => {
+              {publicMenu.length === 0 && (
+                <Card>
+                  <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>No hay platos disponibles para mostrar en este momento.</p>
+                </Card>
+              )}
+              {publicMenu.map((item) => {
                 const inCart = cart.find((entry) => entry.item.id === item.id);
                 return (
                   <div key={item.id} className="flex gap-3 rounded-[12px] border p-3" style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}>
@@ -296,7 +366,7 @@ function PublicQrScreen() {
 
               <div className="grid gap-2">
                 <Button variant="secondary" disabled={isSubmitting || !payload.settings.allowCallWaiter} onClick={() => { void handleAlert('waiter'); }}>Llamar / pedir atención</Button>
-                <Button variant="primary" disabled={isSubmitting || !payload.settings.allowViewAccount} onClick={() => { void handleAlert('account'); }}>Solicitar cuenta o cobro</Button>
+                <Button variant="primary" disabled={isSubmitting || !payload.settings.allowViewAccount} onClick={() => { void handleAlert('account'); }}>Solicitar cobro</Button>
               </div>
             </div>
           )}
@@ -322,6 +392,8 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
   const { tables, categories, menuItems, backendMessage, isSyncing, submitCartToTable } = useWaiter();
   const [category, setCategory] = useState<Category>(categories[0]?.id ?? '');
   const [search, setSearch] = useState('');
+  const [isListeningSearch, setIsListeningSearch] = useState(false);
+  const [searchMessage, setSearchMessage] = useState('');
   const [cartOpen, setCartOpen] = useState(false);
   const [selectedTableId, setSelectedTableId] = useState('');
   const [submitMessage, setSubmitMessage] = useState('');
@@ -334,11 +406,38 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
     }
   }, [categories, category]);
 
-  const items = useMemo(() =>
-    menuItems.filter((item) =>
-      item.category === category
-      && (search === '' || item.name.toLowerCase().includes(search.toLowerCase()))
-    ), [category, menuItems, search]);
+  const items = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return menuItems.filter((item) => (
+      query ? true : item.category === category
+    ) && (!query || [
+      item.name,
+      item.description,
+      item.category,
+      categories.find((entry) => entry.id === item.category)?.label ?? '',
+      ...(item.tags ?? []),
+      String(item.price),
+    ].some((value) => value.toLowerCase().includes(query))));
+  }, [categories, category, menuItems, search]);
+
+  const canUseVoiceSearch = isVoiceSearchSupported();
+
+  const handleVoiceSearch = () => {
+    if (isListeningSearch) {
+      return;
+    }
+
+    setSearchMessage('Escuchando búsqueda...');
+    setIsListeningSearch(true);
+    startVoiceSearch({
+      onTranscript: (text) => {
+        setSearch(text);
+        setSearchMessage(`Buscando: ${text}`);
+      },
+      onEnd: () => setIsListeningSearch(false),
+      onError: (message) => setSearchMessage(message),
+    });
+  };
 
   const addToCart = (id: string) => {
     const item = menuItems.find((menuItem) => menuItem.id === id);
@@ -358,6 +457,7 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
   const total = cart.reduce((sum, entry) => sum + entry.item.price * entry.quantity, 0);
   const count = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const availableTables = tables.filter((table) => table.status === 'available' || table.status === 'occupied' || table.status === 'reserved');
+  const selectedTable = availableTables.find((table) => table.id === selectedTableId) ?? null;
 
   useEffect(() => {
     if (!availableTables.some((table) => table.id === selectedTableId)) {
@@ -410,17 +510,40 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
             <p className="text-[10px] mt-1 leading-snug" style={{ color: 'var(--warning)' }}>{backendMessage ?? submitMessage}</p>
           </div>
         )}
-        <div className="relative mt-2">
-          <span className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }}><IconSearch size={13} /></span>
-          <input
-            className="w-full rounded-[10px] border py-1.5 pl-8 pr-3 text-[13px] outline-none"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
-            placeholder="Buscar..."
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
+        <div className="mt-2">
+          <div className="flex min-h-[42px] items-center gap-2 rounded-[14px] border px-3" style={{ background: 'var(--bg-card)', borderColor: isListeningSearch ? 'var(--accent)' : 'var(--border)', color: 'var(--text-primary)' }}>
+            <IconSearch size={14} style={{ color: 'var(--text-muted)' }} />
+            <div className="min-w-0 flex-1">
+              <input
+                className="w-full bg-transparent text-[13px] outline-none"
+                style={{ color: 'var(--text-primary)' }}
+                placeholder="Buscar plato, categoría o valor"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setSearchMessage('');
+                }}
+              />
+            </div>
+            {search && (
+              <button type="button" onClick={() => setSearch('')} className="flex h-8 w-8 items-center justify-center rounded-[10px]" style={{ color: 'var(--text-muted)' }} title="Limpiar búsqueda">
+                <IconX size={14} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleVoiceSearch}
+              disabled={!canUseVoiceSearch || isListeningSearch}
+              className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px] transition-all disabled:opacity-50"
+              style={{ background: isListeningSearch ? 'var(--accent-subtle)' : 'transparent', color: isListeningSearch ? 'var(--accent)' : 'var(--text-muted)' }}
+              title={canUseVoiceSearch ? 'Buscar por voz' : 'Micrófono no disponible'}
+            >
+              <IconMic size={15} />
+            </button>
+          </div>
+          {searchMessage && <p className="mt-1 text-[10px]" style={{ color: isListeningSearch ? 'var(--accent)' : 'var(--text-muted)' }}>{searchMessage}</p>}
         </div>
-        <div className="flex gap-2 mt-2 overflow-x-auto pb-1">
+        <div className="flex max-w-full gap-2 mt-2 overflow-x-auto overscroll-x-contain pb-1 touch-pan-x">
           {categories.map((cat) => (
             <button
               key={cat.id}
@@ -440,6 +563,11 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
+        {search.trim() && (
+          <p className="px-1 text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+            {items.length} resultado{items.length === 1 ? '' : 's'} en todo el menú
+          </p>
+        )}
         {items.map((item) => {
           const inCart = cart.find((entry) => entry.item.id === item.id);
           return (
@@ -522,19 +650,27 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
             </div>
             <div className="px-4 pb-4">
               <div className="mb-3 rounded-[12px] border px-3 py-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
-                <p className="text-[11px] font-semibold mb-2" style={{ color: 'var(--text-secondary)' }}>Enviar a mesa</p>
-                <select
+                <Select
+                  label="Enviar a mesa"
                   value={selectedTableId}
-                  onChange={(event) => setSelectedTableId(event.target.value)}
-                  className="w-full rounded-[10px] border px-3 py-2 text-[13px] outline-none"
-                  style={{ background: 'var(--bg-input)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
-                >
-                  {availableTables.map((table) => (
-                    <option key={table.id} value={table.id}>
-                      {table.name ?? `Mesa ${table.number.toString().padStart(2, '0')}`}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSelectedTableId}
+                  options={availableTables.map((table) => ({
+                    value: table.id,
+                    label: table.name ?? `Mesa ${table.number.toString().padStart(2, '0')}`,
+                  }))}
+                />
+                {selectedTable && (
+                  <div className="mt-3 rounded-[10px] border px-3 py-2" style={{ borderColor: selectedTable.status === 'reserved' ? 'var(--info)' : 'var(--border)', background: selectedTable.status === 'reserved' ? 'var(--info-bg)' : 'var(--bg-surface)' }}>
+                    <p className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {selectedTable.status === 'reserved' ? 'Mesa reservada en revisión' : 'Mesa validada para tomar pedido'}
+                    </p>
+                    <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      {selectedTable.status === 'reserved'
+                        ? `Reserva para ${selectedTable.reservedFor || 'cliente pendiente'}${selectedTable.reservedAt ? ` · ${selectedTable.reservedAt}` : ''}`
+                        : `${selectedTable.seats} puestos · ${selectedTable.locationType}`}
+                    </p>
+                  </div>
+                )}
               </div>
               <div className="flex justify-between py-3 border-t font-bold text-[15px]" style={{ borderColor: 'var(--border)' }}>
                 <span>Total</span>
@@ -558,7 +694,7 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
 
 function MobileTablesTab() {
   const { session } = useAuth();
-  const { tables, transferableWaiters, transferTable, requestBilling, backendMessage, isSyncing, getTableDetail } = useWaiter();
+  const { tables, transferableWaiters, transferTable, requestBilling, markAlertRead, backendMessage, isSyncing, getTableDetail } = useWaiter();
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [selectedTargetWaiterId, setSelectedTargetWaiterId] = useState('');
   const [detailMessage, setDetailMessage] = useState('');
@@ -609,7 +745,7 @@ function MobileTablesTab() {
   const handleRequestBilling = async () => {
     const activeOrderId = detail?.activeOrder?.id;
     if (!activeOrderId) {
-      setDetailMessage('La mesa no tiene una cuenta activa para solicitar cobro.');
+      setDetailMessage('La mesa no tiene una cuenta activa para solicitar el cobro.');
       return;
     }
 
@@ -704,16 +840,18 @@ function MobileTablesTab() {
                     <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>No hay alertas abiertas para esta mesa.</p>
                   ) : (
                     <div className="space-y-2">
-                      {detail.serviceAlerts.map((alert) => (
-                        <div key={alert.id} className="rounded-[10px] px-3 py-2" style={{ background: 'var(--bg-surface)' }}>
-                          <p className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>{alert.message}</p>
-                          <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>{alert.type}</p>
-                        </div>
+                      {sortOperationalAlerts(detail.serviceAlerts).map((alert) => (
+                        <MobileAlertCard
+                          key={alert.id}
+                          alert={alert}
+                          actionLabel="Atendida"
+                          onAction={alert.source === 'qr' ? () => { void markAlertRead(alert.id); } : undefined}
+                        />
                       ))}
                     </div>
                   )}
                   <Button fullWidth disabled={isSyncing || !detail.activeOrder} onClick={() => { void handleRequestBilling(); }}>
-                    Solicitar cuenta o cobro
+                    Solicitar cobro
                   </Button>
                 </div>
               </Card>
@@ -726,7 +864,7 @@ function MobileTablesTab() {
 }
 
 function MobileOrdersTab() {
-  const { activeOrders, alerts, backendMessage, isSyncing, splitOrder, getKitchenStatus, sendToKitchen, createAdditionalAccount, activateAccount, markAlertRead } = useWaiter();
+  const { activeOrders, alerts, backendMessage, isSyncing, splitOrder, getKitchenStatus, sendToKitchen, markOrderServed, createAdditionalAccount, activateAccount, markAlertRead } = useWaiter();
   const [selectedOrder, setSelectedOrder] = useState<PosOrder | null>(null);
   const [selectedLineId, setSelectedLineId] = useState('');
   const [splitQuantity, setSplitQuantity] = useState('1');
@@ -752,6 +890,24 @@ function MobileOrdersTab() {
 
   const activeAccounts = selectedOrder ? activeOrders.filter((order) => order.tableId === selectedOrder.tableId) : [];
   const selectedLine = selectedOrder?.items.find((item) => item.id === selectedLineId);
+  const sortedAlerts = useMemo(() => sortOperationalAlerts(alerts), [alerts]);
+  const readyOrders = useMemo(() => activeOrders.filter((order) => order.status === 'ready'), [activeOrders]);
+
+  useEffect(() => {
+    if (!selectedOrder) {
+      return;
+    }
+
+    const refreshedOrder = activeOrders.find((order) => order.id === selectedOrder.id) ?? null;
+    if (!refreshedOrder) {
+      setSelectedOrder(null);
+      return;
+    }
+
+    if (refreshedOrder !== selectedOrder) {
+      setSelectedOrder(refreshedOrder);
+    }
+  }, [activeOrders, selectedOrder]);
 
   const handleSplit = async () => {
     if (!selectedOrder || !selectedLineId) {
@@ -778,6 +934,11 @@ function MobileOrdersTab() {
     setLocalMessage(result.message);
   };
 
+  const handleMarkServed = async (orderId: string) => {
+    const result = await markOrderServed(orderId);
+    setLocalMessage(result.message);
+  };
+
   const handleCreateAccount = async (orderId: string) => {
     const result = await createAdditionalAccount(orderId);
     setLocalMessage(result.message);
@@ -797,7 +958,7 @@ function MobileOrdersTab() {
         <div className="flex items-center justify-between gap-2">
           <div>
             <h1 className="text-[18px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>Mis pedidos</h1>
-            <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>Abre un pedido para ver cocina, cuentas y división.</p>
+            <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>Seguimiento operativo de pedidos activos del rol mesero: cocina, listo y entregado.</p>
           </div>
           <Badge variant="accent">{activeOrders.length}</Badge>
         </div>
@@ -809,6 +970,43 @@ function MobileOrdersTab() {
       </div>
 
       <div className="p-4 space-y-3">
+        {readyOrders.length > 0 && (
+          <Card>
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IconBell size={16} />
+                  <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Listos para entregar</p>
+                </div>
+                <Badge variant="success" size="sm">{readyOrders.length}</Badge>
+              </div>
+              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Cocina ya terminó estos pedidos. El mesero debe confirmar entrega en mesa para habilitar cobro en caja.</p>
+              <div className="space-y-2">
+                {readyOrders.map((order) => (
+                  <div key={order.id} className="rounded-[10px] border px-3 py-3" style={{ borderColor: 'var(--success)', background: 'var(--success-bg)' }}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Pedido #{order.number}</p>
+                        <p className="mt-1 text-[10px]" style={{ color: 'var(--text-secondary)' }}>Mesa {order.tableNumber ?? '-'} · {order.items.length} ítems · {order.guests} comensales</p>
+                        <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>Asignado a: {order.waiter}</p>
+                      </div>
+                      <Button size="xs" variant="secondary" disabled={isSyncing} onClick={() => { void handleMarkServed(order.id); }}>
+                        Marcar entregado
+                      </Button>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--success)' }}>Entrega inmediata</span>
+                      <button onClick={() => setSelectedOrder(order)} className="text-[10px] font-semibold" style={{ color: 'var(--accent)' }}>
+                        Ver detalle
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </Card>
+        )}
+
         {alerts.length > 0 && (
           <Card>
             <div className="space-y-2">
@@ -816,33 +1014,31 @@ function MobileOrdersTab() {
                 <IconWarning size={16} />
                 <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Alertas operativas</p>
               </div>
-              {alerts.slice(0, 3).map((alert) => (
-                <div key={alert.id} className="rounded-[10px] px-3 py-2 flex items-start justify-between gap-3" style={{ background: 'var(--bg-surface)' }}>
-                  <div>
-                    <p className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>{alert.message}</p>
-                    <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>{alert.type}</p>
-                  </div>
-                  {alert.source !== 'kitchen' && (
-                    <button className="text-[10px] font-semibold" style={{ color: 'var(--accent)' }} onClick={() => { void markAlertRead(alert.id); }}>
-                      Atendida
-                    </button>
-                  )}
-                </div>
+              {sortedAlerts.slice(0, 4).map((alert) => (
+                <MobileAlertCard
+                  key={alert.id}
+                  alert={alert}
+                  actionLabel={alert.source !== 'kitchen' ? 'Atendida' : undefined}
+                  onAction={alert.source !== 'kitchen'
+                      ? () => { void markAlertRead(alert.id); }
+                      : undefined}
+                />
               ))}
             </div>
           </Card>
         )}
 
         {activeOrders.map((order) => (
-          <button key={order.id} onClick={() => setSelectedOrder(order)} className="w-full text-left rounded-[12px] border p-3.5" style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}>
+          <button key={order.id} onClick={() => setSelectedOrder(order)} className="w-full text-left rounded-[12px] border p-3.5" style={{ background: order.status === 'ready' ? 'var(--success-bg)' : 'var(--bg-card)', borderColor: order.status === 'ready' ? 'var(--success)' : 'var(--border)' }}>
             <div className="flex justify-between items-start">
               <div>
                 <p className="text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}>Pedido #{order.number}</p>
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Mesa {order.tableNumber ?? '-'} · {order.items.length} ítems</p>
+                <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>Mesero asignado: {order.waiter}</p>
               </div>
               <span className="px-2 py-1 rounded-full text-[11px] font-semibold" style={{
-                background: order.status === 'ready' ? 'var(--success-bg)' : order.status === 'preparing' ? 'var(--warning-bg)' : order.status === 'open' ? 'var(--info-bg)' : 'var(--bg-surface)',
-                color: order.status === 'ready' ? 'var(--success)' : order.status === 'preparing' ? 'var(--warning)' : order.status === 'open' ? 'var(--info)' : 'var(--text-muted)',
+                background: order.status === 'ready' ? 'var(--success-bg)' : order.status === 'preparing' ? 'var(--warning-bg)' : order.status === 'open' ? 'var(--accent-subtle)' : 'var(--bg-surface)',
+                color: order.status === 'ready' ? 'var(--success)' : order.status === 'preparing' ? 'var(--warning)' : order.status === 'open' ? 'var(--accent)' : 'var(--text-muted)',
               }}>{order.status === 'open' ? 'Abierto' : order.status === 'preparing' ? 'Preparando' : order.status === 'ready' ? 'Listo' : 'Entregado'}</span>
             </div>
             <div className="flex justify-between items-center mt-2.5">
@@ -887,6 +1083,11 @@ function MobileOrdersTab() {
                   </div>
                   <div className="grid gap-2">
                     <Button fullWidth onClick={() => { void handleSendToKitchen(selectedOrder.id); }} disabled={isSyncing}>Enviar / reenviar a cocina</Button>
+                    {selectedOrder.status === 'ready' && (
+                      <Button fullWidth variant="secondary" onClick={() => { void handleMarkServed(selectedOrder.id); }} disabled={isSyncing}>
+                        Marcar entregado en mesa
+                      </Button>
+                    )}
                   </div>
                 </div>
               </Card>
@@ -959,7 +1160,43 @@ function MobileOrdersTab() {
 function MobileProfileTab() {
   const { session, signOut } = useAuth();
   const { activeOrders, alerts, tables } = useWaiter();
+  const { notifyResult } = useNotifications();
   const servedGuests = activeOrders.reduce((sum, order) => sum + order.guests, 0);
+  const [apiBaseInput, setApiBaseInput] = useState(() => getStoredMobileApiBase() || suggestLocalApiBase());
+  const [isTestingApi, setIsTestingApi] = useState(false);
+
+  const saveApiBase = () => {
+    try {
+      const normalized = normalizeApiBase(apiBaseInput);
+      if (!normalized) {
+        throw new Error('Ingresa la IP o URL del backend. Ejemplo: 192.168.100.176 o https://api.tu-dominio.com/api');
+      }
+
+      setStoredMobileApiBase(normalized);
+      notifyResult({ ok: true, message: `Backend guardado: ${normalized}` }, { successTitle: 'Conexión móvil configurada' });
+      window.location.reload();
+    } catch (error) {
+      notifyResult({ ok: false, message: error instanceof Error ? error.message : 'No fue posible guardar la conexión móvil.' }, { errorTitle: 'Error de configuración móvil' });
+    }
+  };
+
+  const resetApiBase = () => {
+    clearStoredMobileApiBase();
+    setApiBaseInput(suggestLocalApiBase());
+    notifyResult({ ok: true, message: 'Se restauró la detección automática del nodo local.' }, { successTitle: 'Configuración restablecida' });
+  };
+
+  const testApiBase = async () => {
+    setIsTestingApi(true);
+    try {
+      const base = await probeApiBase(apiBaseInput);
+      notifyResult({ ok: true, message: `Conexión exitosa con ${base}` }, { successTitle: 'Backend disponible' });
+    } catch (error) {
+      notifyResult({ ok: false, message: error instanceof Error ? error.message : 'No fue posible probar la conexión móvil.' }, { errorTitle: 'Conexión fallida' });
+    } finally {
+      setIsTestingApi(false);
+    }
+  };
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -989,6 +1226,34 @@ function MobileProfileTab() {
             </div>
           ))}
         </div>
+        <Card>
+          <div className="space-y-3">
+            <div>
+              <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Backend del restaurante</p>
+              <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                En la APK puedes apuntar a la IP Wi-Fi del PC principal o a una URL pública segura del backend. Ejemplo local: 192.168.100.176
+              </p>
+            </div>
+            <Input
+              label="IP o URL del backend"
+              value={apiBaseInput}
+              onChange={(event) => setApiBaseInput(event.target.value)}
+              placeholder="192.168.100.176 o https://api.tu-dominio.com/api"
+              helper={`Base activa actual: ${resolveApiBase()}`}
+            />
+            <div className="rounded-[10px] border px-3 py-2" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Cómo conecta la APK</p>
+              <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                Si usas el nodo local, el teléfono y el PC deben compartir red. Si usas un backend expuesto por Internet, la URL pública debe terminar en /api y responder /health.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-2">
+              <Button variant="secondary" fullWidth onClick={() => { void testApiBase(); }} loading={isTestingApi}>Probar conexión</Button>
+              <Button variant="primary" fullWidth onClick={saveApiBase}>Guardar nodo y recargar</Button>
+              <Button variant="ghost" fullWidth onClick={resetApiBase} style={{ border: '1px solid var(--border)', borderColor: 'var(--border)' }}>Usar detección automática</Button>
+            </div>
+          </div>
+        </Card>
         <Button variant="secondary" fullWidth onClick={() => { void signOut(); }}>Cerrar sesión</Button>
       </div>
     </div>
@@ -996,15 +1261,17 @@ function MobileProfileTab() {
 }
 
 export default function MobileWaiterScreen({ publicAccess = false }: { publicAccess?: boolean }) {
+  if (publicAccess) {
+    return <PublicQrScreen />;
+  }
+
   const { tables, alerts } = useWaiter();
   const { mobileTab: tab, setMobileTab: setTab } = useNavigation();
   const [cart, setCart] = useState<CartItem[]>([]);
   const cartCount = cart.reduce((sum, entry) => sum + entry.quantity, 0);
   const qrParams = useMemo(readQrParams, []);
 
-  if (publicAccess) {
-    return <PublicQrScreen />;
-  }
+  useEffect(() => primeMobileAudio(), []);
 
   useEffect(() => {
     if (qrParams.entry !== 'qr') {

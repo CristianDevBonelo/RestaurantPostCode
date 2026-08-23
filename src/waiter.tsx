@@ -1,6 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from './auth';
+import { useNotifications } from './notifications';
 import { subscribeToOperationsEvents } from './operations-api';
+import { formatAlertLocation, getAlertVisualTone, sortOperationalAlerts, triggerMobileAlertFeedback } from './mobile-alerts';
+import { resolveOperationalFeedback } from './operations-feedback';
 import {
   createWaiterAdditionalAccount,
   createWaiterTableOrder,
@@ -11,6 +14,7 @@ import {
   fetchWaiterOrderDetail,
   fetchWaiterTableDetail,
   fetchWaiterTables,
+  markWaiterOrderServed,
   markWaiterAlertRead,
   requestWaiterBilling,
   selectWaiterAccount,
@@ -47,6 +51,7 @@ interface WaiterContextValue {
   requestBilling: (orderId: string) => Promise<{ ok: boolean; message: string }>;
   markAlertRead: (alertId: string) => Promise<{ ok: boolean; message: string }>;
   sendToKitchen: (orderId: string) => Promise<{ ok: boolean; message: string }>;
+  markOrderServed: (orderId: string) => Promise<{ ok: boolean; message: string; order?: PosOrder }>;
   createAdditionalAccount: (orderId: string) => Promise<{ ok: boolean; message: string; order?: PosOrder }>;
   activateAccount: (orderId: string, accountId: string) => Promise<{ ok: boolean; message: string; order?: PosOrder }>;
 }
@@ -63,6 +68,7 @@ function getErrorMessage(error: unknown) {
 
 export function WaiterProvider({ children }: { children: ReactNode }) {
   const { session, users } = useAuth();
+  const { notify, notifyResult } = useNotifications();
   const [tables, setTables] = useState<WaiterTable[]>([]);
   const [activeOrders, setActiveOrders] = useState<PosOrder[]>([]);
   const [alerts, setAlerts] = useState<WaiterAlert[]>([]);
@@ -71,6 +77,8 @@ export function WaiterProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [backendMessage, setBackendMessage] = useState<string | null>(null);
+  const knownAlertIdsRef = useRef<Set<string>>(new Set());
+  const hasHydratedAlertsRef = useRef(false);
 
   const canUseWaiterClient = session?.user.actor === 'administrador' || session?.user.actor === 'mesero';
 
@@ -113,6 +121,17 @@ export function WaiterProvider({ children }: { children: ReactNode }) {
     }
 
     const source = subscribeToOperationsEvents((event) => {
+      if (event.terminalId !== session.terminalId) {
+        const feedback = resolveOperationalFeedback(event, session.user.actor);
+        if (feedback) {
+          notify('info', feedback.message, {
+            title: feedback.title,
+            duration: 4200,
+          });
+          void triggerMobileAlertFeedback(feedback.tone);
+        }
+      }
+
       const scopes = event.scopes ?? [];
       if (scopes.length === 0 || scopes.some((scope) => scope === 'waiter' || scope === 'tables' || scope === 'orders' || scope === 'alerts' || scope === 'kitchen')) {
         void reload();
@@ -130,7 +149,39 @@ export function WaiterProvider({ children }: { children: ReactNode }) {
     return () => {
       source.close();
     };
-  }, [canUseWaiterClient, session?.id]);
+  }, [canUseWaiterClient, notify, session?.id]);
+
+  useEffect(() => {
+    if (!session || !canUseWaiterClient) {
+      hasHydratedAlertsRef.current = false;
+      knownAlertIdsRef.current = new Set();
+      return;
+    }
+
+    const openAlerts = sortOperationalAlerts(alerts.filter((alert) => alert.status === 'open'));
+    const nextIds = new Set(openAlerts.map((alert) => alert.id));
+
+    if (!hasHydratedAlertsRef.current) {
+      hasHydratedAlertsRef.current = true;
+      knownAlertIdsRef.current = nextIds;
+      return;
+    }
+
+    const newAlerts = openAlerts.filter((alert) => !knownAlertIdsRef.current.has(alert.id));
+    knownAlertIdsRef.current = nextIds;
+
+    if (newAlerts.length === 0) {
+      return;
+    }
+
+    const leadAlert = newAlerts[0];
+    const tone = getAlertVisualTone(leadAlert);
+    notify('info', newAlerts.length === 1 ? leadAlert.message : `${newAlerts.length} alertas operativas nuevas esperan atención.`, {
+      title: `${tone.label} · ${formatAlertLocation(leadAlert)}`,
+      duration: 4200,
+    });
+    void triggerMobileAlertFeedback('incoming');
+  }, [alerts, canUseWaiterClient, notify, session]);
 
   const runMutation = async <T,>(operation: () => Promise<T>, resolveMessage: (result: T) => string, afterReload = true) => {
     setIsSyncing(true);
@@ -140,11 +191,17 @@ export function WaiterProvider({ children }: { children: ReactNode }) {
         await reload();
       }
       setBackendMessage(null);
-      return { ok: true, message: resolveMessage(result), result };
+      const outcome = { ok: true, message: resolveMessage(result), result };
+      await triggerMobileAlertFeedback('confirmation');
+      notifyResult(outcome, { successTitle: 'Acción de mesero completada' });
+      return outcome;
     } catch (error) {
       const message = getErrorMessage(error);
       setBackendMessage(message);
-      return { ok: false, message, result: undefined as T | undefined };
+      const outcome = { ok: false, message, result: undefined as T | undefined };
+      await triggerMobileAlertFeedback('incoming');
+      notifyResult(outcome, { errorTitle: 'Error en cliente de mesero' });
+      return outcome;
     } finally {
       setIsSyncing(false);
     }
@@ -226,6 +283,13 @@ export function WaiterProvider({ children }: { children: ReactNode }) {
         (result) => result.message ?? 'Pedido enviado a cocina.',
       );
       return { ok: mutation.ok, message: mutation.message };
+    },
+    markOrderServed: async (orderId) => {
+      const mutation = await runMutation(
+        () => markWaiterOrderServed(orderId),
+        (result) => result.message ?? 'Pedido marcado como entregado en mesa.',
+      );
+      return { ok: mutation.ok, message: mutation.message, order: mutation.result?.order };
     },
     createAdditionalAccount: async (orderId) => {
       const mutation = await runMutation(
