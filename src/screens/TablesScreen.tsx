@@ -52,7 +52,7 @@ function TableCard({ table, onClick, selected }: { table: Table; onClick: () => 
         </Badge>
       </div>
 
-      <div className="flex flex-1 flex-col items-center justify-center rounded-[20px] border px-4 py-5 text-center" style={{ borderColor: 'var(--border)', background: 'linear-gradient(180deg, rgba(255,255,255,0.48) 0%, rgba(237,234,228,0.9) 100%)' }}>
+      <div className="flex flex-1 flex-col items-center justify-center rounded-[20px] border px-4 py-5 text-center" style={{ borderColor: 'var(--border)', background: 'linear-gradient(180deg, var(--bg-surface), var(--bg-card))', backdropFilter: 'blur(16px) saturate(140%)' }}>
         <div className="flex h-24 w-24 items-center justify-center rounded-[30px] border p-2" style={{ borderColor: selected ? 'var(--accent)' : 'var(--border)', background: 'var(--bg-surface)', boxShadow: 'var(--shadow-sm)' }}>
           <img src={mesasImage} alt="Mesa" className="h-full w-full object-contain" />
         </div>

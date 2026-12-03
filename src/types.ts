@@ -69,11 +69,6 @@ export interface LocalSession {
   user: LocalUser;
 }
 
-export interface ActivationStatus {
-  activated: boolean;
-  activatedAt?: string;
-}
-
 export type Category = string;
 
 export interface MenuCategory {
@@ -129,6 +124,31 @@ export interface OperationsEventMessage {
   toStatus?: PosOrderStatus;
 }
 
+export type PaymentMethod = 'cash' | 'card_terminal' | 'bank_transfer';
+
+export interface PaymentTender {
+  method: PaymentMethod;
+  amountAppliedCop: number;
+  amountReceivedCop?: number;
+  externalReference?: string;
+  idempotencyKey: string;
+  confirmed?: boolean;
+}
+
+export interface CashSession {
+  id: string;
+  registerId: string;
+  status: 'open' | 'closed';
+  openingAmountCop: number;
+  expectedAmountCop: number;
+  countedAmountCop?: number;
+  differenceAmountCop?: number;
+  openedBy: string;
+  openedAt: string;
+  closedBy?: string;
+  closedAt?: string;
+}
+
 export interface TableQrSettings {
   tableId: string;
   enabled: boolean;
@@ -154,7 +174,7 @@ export interface ServiceAlert {
   tableName?: string;
   orderId?: string;
   type: 'waiter' | 'account' | 'customer-order';
-  source: 'qr' | 'pos';
+  source: 'qr' | 'pos' | 'kitchen';
   status: 'open' | 'resolved';
   message: string;
   createdAt: string;
@@ -175,7 +195,7 @@ export interface CartItem {
   quantity: number;
 }
 
-export type PosOrderStatus = 'open' | 'preparing' | 'ready' | 'served' | 'closed';
+export type PosOrderStatus = 'open' | 'preparing' | 'ready' | 'picked_up' | 'served' | 'closed';
 
 export interface PosOrderItem {
   id: string;
@@ -198,7 +218,7 @@ export interface PosOrder {
   guests: number;
   notes?: string;
   status: PosOrderStatus;
-  billingStatus: 'in_progress' | 'payable' | 'paid';
+  billingStatus: 'in_progress' | 'payable' | 'partially_paid' | 'paid';
   discountCode?: string;
   discountType: 'percent' | 'fixed';
   discountValue: number;
@@ -211,7 +231,10 @@ export interface PosOrder {
   serving: number;
   flatTotal: number;
   total: number;
+  paidAmount: number;
+  balanceDue: number;
   paidAt?: string;
+  kitchenSentAt?: string;
   items: PosOrderItem[];
   openedAt: string;
   updatedAt: string;

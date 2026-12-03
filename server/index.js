@@ -4,6 +4,12 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  closeCashSession,
+  getOpenCashSession,
+  openCashSession,
+  recordOrderPayments,
+} from './database/payment-service.js';
 import { seedOrders, seedTables } from './operations-seed.js';
 import { seedCategories, seedMenuItems } from './seed.js';
 
@@ -17,6 +23,31 @@ fs.mkdirSync(dataDirectory, { recursive: true });
 const db = new Database(databasePath);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
+
+function hasSqliteTable(tableName) {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(tableName) !== undefined;
+}
+
+function hasSqliteColumn(tableName, columnName) {
+  return db.prepare(`PRAGMA table_info(${tableName})`).all().some((column) => column.name === columnName);
+}
+
+function hasFinanceSchema() {
+  return hasSqliteTable('payments')
+    && hasSqliteTable('cash_sessions')
+    && hasSqliteTable('cash_movements')
+    && hasSqliteTable('payment_reversals')
+    && hasSqliteTable('audit_events')
+    && hasSqliteColumn('pos_orders', 'total_amount_cop')
+    && hasSqliteColumn('pos_orders', 'money_version');
+}
+
+function requireFinanceSchema(_req, res, next) {
+  if (!hasFinanceSchema()) {
+    return res.status(503).json({ message: 'El cobro requiere aplicar y verificar las migraciones financieras locales.' });
+  }
+  return next();
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS categories (
@@ -307,8 +338,11 @@ function createOperationsEvent(type, overrides = {}) {
     'order-item-updated': ['orders', 'waiter'],
     'order-item-deleted': ['orders', 'waiter'],
     'order-guests-updated': ['orders', 'waiter'],
-    'order-status-updated': ['orders', 'kitchen', 'tables'],
+    'order-status-updated': ['orders', 'kitchen', 'tables', 'waiter', 'billing'],
     'order-sent-to-kitchen': ['orders', 'kitchen', 'waiter', 'billing'],
+    'order-delivered': ['orders', 'billing', 'tables', 'waiter'],
+    'order-payment-recorded': ['orders', 'billing', 'tables'],
+    'cash-session-updated': ['billing'],
     'order-account-created': ['orders', 'waiter', 'billing'],
     'order-account-selected': ['orders', 'waiter', 'billing'],
     'order-account-split': ['orders', 'waiter', 'billing'],
@@ -323,7 +357,7 @@ function createOperationsEvent(type, overrides = {}) {
     'table-transferred': ['tables', 'waiter'],
     'service-alert-created': ['alerts', 'waiter'],
     'service-alert-resolved': ['alerts', 'waiter'],
-    'customer-qr-order-created': ['orders', 'waiter', 'public-qr'],
+    'customer-qr-order-created': ['orders', 'kitchen', 'waiter', 'billing', 'public-qr'],
     'qr-settings-updated': ['public-qr', 'tables'],
     'settings-updated': ['settings'],
     'design-theme-updated': ['theme'],
@@ -338,6 +372,9 @@ function createOperationsEvent(type, overrides = {}) {
     'order-guests-updated': 'all',
     'order-status-updated': 'all',
     'order-sent-to-kitchen': 'all',
+    'order-delivered': 'all',
+    'order-payment-recorded': 'all',
+    'cash-session-updated': 'all',
     'order-account-created': 'all',
     'order-account-selected': 'all',
     'order-account-split': 'all',
@@ -1027,10 +1064,8 @@ function getSessionRolePermissions(session) {
 }
 
 function requireActivation(req, res, next) {
-  const activation = getActivationStatus();
-  if (!activation.activated) {
-    return res.status(403).json({ message: 'El sistema POS aún no ha sido activado con un código válido.' });
-  }
+  // Kept temporarily on existing route declarations for compatibility.
+  // Activation remains informational; it is no longer an operational access prerequisite.
   return next();
 }
 
@@ -1158,16 +1193,17 @@ function mapOrderItem(row) {
     id: row.id,
     menuItemId: row.menu_item_id,
     productName: row.product_name_snapshot,
-    unitPrice: row.unit_price_snapshot,
+    unitPrice: row.unit_price_cop ?? row.unit_price_snapshot,
     quantity: row.quantity,
     notes: row.notes ?? undefined,
-    subtotal: row.line_subtotal_amount,
+    subtotal: row.line_subtotal_amount_cop ?? row.line_subtotal_amount,
   };
 }
 
-function mapOrder(row, items) {
-  const operationalStatus = row.status === 'picked_up' ? 'ready' : row.status;
-
+function mapOrder(row, items, paidAmount = 0) {
+  const total = row.money_version === 1
+    ? row.total_amount_cop
+    : row.total_amount;
   return {
     id: row.id,
     number: row.number,
@@ -1178,21 +1214,26 @@ function mapOrder(row, items) {
     waiter: row.waiter,
     guests: row.guests,
     notes: row.notes ?? undefined,
-    status: operationalStatus,
+    status: row.status,
     billingStatus: row.billing_status ?? 'in_progress',
     discountCode: row.discount_code ?? undefined,
     discountType: row.discount_type ?? 'percent',
     discountValue: Number(row.discount_value ?? 0),
-    discountAmount: roundMoney(row.discount_amount ?? 0),
+    discountAmount: row.money_version === 1
+      ? row.discount_amount_cop
+      : roundMoney(row.discount_amount ?? 0),
     flatFee: row.flat_fee,
     vatRate: row.vat_rate,
     servingFeeRate: row.serving_fee_rate,
-    subtotal: row.subtotal_amount,
-    vat: row.vat_amount,
-    serving: row.serving_amount,
-    flatTotal: row.flat_total_amount,
-    total: row.total_amount,
+    subtotal: row.money_version === 1 ? row.subtotal_amount_cop : row.subtotal_amount,
+    vat: row.money_version === 1 ? row.vat_amount_cop : row.vat_amount,
+    serving: row.money_version === 1 ? row.serving_amount_cop : row.serving_amount,
+    flatTotal: row.money_version === 1 ? row.flat_total_amount_cop : row.flat_total_amount,
+    total,
+    paidAmount,
+    balanceDue: Math.max(0, total - paidAmount),
     paidAt: row.paid_at ?? undefined,
+    kitchenSentAt: row.kitchen_sent_at ?? undefined,
     items,
     openedAt: row.opened_at,
     updatedAt: row.updated_at,
@@ -1329,17 +1370,28 @@ function getOrderById(orderId) {
     return null;
   }
 
+  const moneyColumns = hasSqliteColumn('pos_order_items', 'unit_price_cop')
+    ? ', unit_price_cop, line_subtotal_amount_cop'
+    : '';
   const items = db.prepare(`
-    SELECT id, menu_item_id, product_name_snapshot, unit_price_snapshot, quantity, notes, line_subtotal_amount
+    SELECT id, menu_item_id, product_name_snapshot, unit_price_snapshot, quantity, notes, line_subtotal_amount${moneyColumns}
     FROM pos_order_items
     WHERE order_id = ?
     ORDER BY created_at ASC
   `).all(orderId).map(mapOrderItem);
 
-  return mapOrder(orderRow, items);
+  const paidAmount = hasSqliteTable('payments')
+    ? db.prepare(`
+      SELECT COALESCE((SELECT SUM(amount_applied_cop) FROM payments WHERE order_id = ?), 0)
+        - COALESCE((SELECT SUM(amount_cop) FROM payment_reversals WHERE order_id = ?), 0)
+        AS amount_cop
+    `).get(orderId, orderId).amount_cop
+    : 0;
+
+  return mapOrder(orderRow, items, paidAmount);
 }
 
-function getActiveOrdersPayload() {
+function getActiveOrdersPayload(actor) {
   const orderRows = db.prepare(`
     SELECT o.*, t.number as table_number
     FROM pos_orders o
@@ -1348,9 +1400,13 @@ function getActiveOrdersPayload() {
     ORDER BY o.opened_at ASC
   `).all();
 
-  return {
-    orders: orderRows.map((row) => getOrderById(row.id)).filter(Boolean),
-  };
+  let orders = orderRows.map((row) => getOrderById(row.id)).filter(Boolean);
+  if (actor === 'cocina' && hasSqliteColumn('pos_orders', 'kitchen_sent_at')) {
+    orders = orders.filter((order) => order.kitchenSentAt
+      && ['open', 'preparing', 'ready'].includes(order.status));
+  }
+
+  return { orders };
 }
 
 function getAccountsForTable(tableId) {
@@ -1405,19 +1461,21 @@ function buildKitchenSummary(order) {
 }
 
 function createOrderForTable(table, { waiter, guests = 4, notes = null, source = 'pos' }) {
-  const createdAt = nowIso();
-  const nextOrderNumber = (db.prepare('SELECT COALESCE(MAX(number), 122) as maxNumber FROM pos_orders').get().maxNumber ?? 122) + 1;
-  const orderId = `o${nextOrderNumber}`;
-  const safeGuests = Math.max(1, Number.parseInt(String(guests ?? 4), 10) || 4);
-  const requestedWaiter = String(waiter ?? table.waiter ?? '').trim() || 'Sin asignar';
-  const tableWaiter = String(waiter ?? table.waiter ?? '').trim() || null;
-  const settings = getOperationalSettings();
+  return db.transaction(() => {
+    const createdAt = nowIso();
+    const nextOrderNumber = (db.prepare('SELECT COALESCE(MAX(number), 122) as maxNumber FROM pos_orders').get().maxNumber ?? 122) + 1;
+    const orderId = `o${nextOrderNumber}`;
+    const safeGuests = Math.max(1, Number.parseInt(String(guests ?? 4), 10) || 4);
+    const requestedWaiter = String(waiter ?? table.waiter ?? '').trim() || 'Sin asignar';
+    const tableWaiter = String(waiter ?? table.waiter ?? '').trim() || null;
+    const settings = getOperationalSettings();
 
-  insertOrder.run(orderId, nextOrderNumber, table.id, 1, 'Cuenta 1', requestedWaiter, safeGuests, notes, 'open', 'in_progress', null, 'percent', 0, 0, settings.flatFeePerGuest, settings.vatRate, settings.servingFeeRate, 0, 0, 0, 0, 0, createdAt, null, null, createdAt, createdAt);
-  recalculateOrder(orderId);
-  db.prepare('UPDATE dining_tables SET status = ?, waiter = ?, active_order_id = ?, reserved_for = ?, reserved_at = ?, updated_at = ? WHERE id = ?').run('occupied', tableWaiter, orderId, null, null, createdAt, table.id);
-  appendOrderStatusHistory(orderId, null, 'open', requestedWaiter, source, 'Apertura de mesa y pedido');
-  return getOrderById(orderId);
+    insertOrder.run(orderId, nextOrderNumber, table.id, 1, 'Cuenta 1', requestedWaiter, safeGuests, notes, 'open', 'in_progress', null, 'percent', 0, 0, settings.flatFeePerGuest, settings.vatRate, settings.servingFeeRate, 0, 0, 0, 0, 0, createdAt, null, null, createdAt, createdAt);
+    recalculateOrder(orderId);
+    db.prepare('UPDATE dining_tables SET status = ?, waiter = ?, active_order_id = ?, reserved_for = ?, reserved_at = ?, updated_at = ? WHERE id = ?').run('occupied', tableWaiter, orderId, null, null, createdAt, table.id);
+    appendOrderStatusHistory(orderId, null, 'open', requestedWaiter, source, 'Apertura de mesa y pedido');
+    return getOrderById(orderId);
+  })();
 }
 
 function addItemsToOrder(orderId, itemsInput) {
@@ -1630,6 +1688,36 @@ function recalculateOrder(orderId) {
     SET subtotal_amount = ?, discount_amount = ?, vat_amount = ?, serving_amount = ?, flat_total_amount = ?, total_amount = ?, updated_at = ?
     WHERE id = ?
   `).run(subtotal, discountAmount, vat, serving, flatTotal, total, nowIso(), orderId);
+
+  if (hasSqliteColumn('pos_orders', 'total_amount_cop')) {
+    const discountValueCop = order.discount_type === 'fixed' ? Math.round(order.discount_value) : null;
+    db.prepare(`
+      UPDATE pos_orders
+      SET discount_value_cop = ?, discount_amount_cop = ?, flat_fee_cop = ?,
+        subtotal_amount_cop = ?, vat_amount_cop = ?, serving_amount_cop = ?,
+        flat_total_amount_cop = ?, total_amount_cop = ?, money_version = 1
+      WHERE id = ?
+    `).run(
+      discountValueCop,
+      Math.round(discountAmount),
+      Math.round(order.flat_fee),
+      Math.round(subtotal),
+      Math.round(vat),
+      Math.round(serving),
+      Math.round(flatTotal),
+      Math.round(total),
+      orderId,
+    );
+  }
+
+  if (hasSqliteColumn('pos_order_items', 'unit_price_cop')) {
+    db.prepare(`
+      UPDATE pos_order_items
+      SET unit_price_cop = ROUND(unit_price_snapshot),
+        line_subtotal_amount_cop = ROUND(line_subtotal_amount)
+      WHERE order_id = ?
+    `).run(orderId);
+  }
 }
 
 function buildReceiptPayload(orderId) {
@@ -1951,6 +2039,9 @@ app.patch('/api/waiter/tables/:tableId/transfer', requireActivation, requirePerm
   if (!access.ok) {
     return res.status(access.statusCode).json({ message: access.message });
   }
+  if (order.status !== 'served' || !['payable', 'partially_paid'].includes(order.billingStatus)) {
+    return res.status(409).json({ message: 'Solo puedes solicitar cobro después de confirmar la entrega en mesa.' });
+  }
 
   if (!table.active_order_id) {
     return res.status(409).json({ message: 'Solo puedes transferir mesas que tengan un pedido activo y estén siendo atendidas.' });
@@ -2047,28 +2138,84 @@ app.post('/api/waiter/tables/:tableId/orders', requireActivation, requirePermiss
     return res.status(404).json({ message: 'La mesa seleccionada no existe.' });
   }
 
-  const existingOrder = table.active_order_id ? getOrderById(table.active_order_id) : null;
-  const order = existingOrder ?? createOrderForTable(table, {
-    waiter: req.posSession.user.name,
-    guests: req.body?.guests,
-    notes: String(req.body?.notes ?? '').trim() || null,
-    source: 'waiter-apk',
-  });
+  const sendToKitchen = req.body?.sendToKitchen === true;
+  if (sendToKitchen && !hasSqliteColumn('pos_orders', 'kitchen_sent_at')) {
+    return res.status(503).json({ message: 'La migración del flujo de cocina debe aplicarse antes de enviar pedidos.' });
+  }
 
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (items.length === 0) {
+    return res.status(400).json({ message: 'Agrega al menos un producto antes de enviar el pedido.' });
+  }
+
+  let order;
   try {
-    addItemsToOrder(order.id, req.body?.items);
+    order = db.transaction(() => {
+      if (table.status === 'cleaning') {
+        const error = new Error('La mesa está en limpieza y no puede recibir pedidos todavía.');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      const currentOrder = table.active_order_id
+        ? db.prepare('SELECT * FROM pos_orders WHERE id = ?').get(table.active_order_id)
+        : null;
+      if (currentOrder && (currentOrder.status !== 'open' || currentOrder.billing_status !== 'in_progress')) {
+        const error = new Error('No puedes agregar productos a un pedido que ya salió de la etapa de captura.');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      const createdOrder = currentOrder
+        ? getOrderById(currentOrder.id)
+        : createOrderForTable(table, {
+          waiter: req.posSession.user.name,
+          guests: req.body?.guests,
+          notes: String(req.body?.notes ?? '').trim() || null,
+          source: 'waiter-apk',
+        });
+
+      addItemsToOrder(createdOrder.id, items);
+      if (sendToKitchen) {
+        const timestamp = nowIso();
+        db.prepare('UPDATE pos_orders SET kitchen_sent_at = ?, updated_at = ? WHERE id = ?').run(timestamp, timestamp, createdOrder.id);
+        appendOrderStatusHistory(createdOrder.id, 'open', 'open', req.posSession.user.name, 'waiter-apk', 'Pedido completo enviado a cocina');
+      }
+
+      return getOrderById(createdOrder.id);
+    })();
   } catch (error) {
     return res.status(error?.statusCode ?? 500).json({ message: error?.message ?? 'No se pudieron agregar las líneas iniciales del pedido.' });
   }
 
-  notifyOperationsUpdated(existingOrder ? 'order-item-added' : 'order-opened', { actor: req.posSession.user.actor, tableId: table.id, orderId: order.id });
-  return res.status(existingOrder ? 200 : 201).json({ message: existingOrder ? 'Pedido existente actualizado para la mesa.' : 'Pedido creado correctamente para la mesa.', table: mapTable(getTableRows().find((row) => row.id === table.id)), order: getOrderById(order.id), storage: { databasePath } });
+  const eventType = sendToKitchen
+    ? 'order-sent-to-kitchen'
+    : table.active_order_id
+      ? 'order-item-added'
+      : 'order-opened';
+  notifyOperationsUpdated(eventType, { actor: req.posSession.user.actor, tableId: table.id, orderId: order.id });
+  return res.status(table.active_order_id ? 200 : 201).json({
+    message: sendToKitchen
+      ? 'Pedido completo enviado a cocina y disponible para seguimiento en caja.'
+      : table.active_order_id
+        ? 'Pedido existente actualizado para la mesa.'
+        : 'Pedido creado correctamente para la mesa.',
+    table: mapTable(getTableRows().find((row) => row.id === table.id)),
+    order,
+    storage: { databasePath },
+  });
 });
 
 app.post('/api/waiter/orders/:orderId/items', requireActivation, requirePermission('order.edit'), requireAllowedActors(['administrador', 'mesero']), (req, res) => {
   const order = db.prepare('SELECT * FROM pos_orders WHERE id = ?').get(req.params.orderId);
   if (!order) {
     return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
+  }
+  if (!hasSqliteColumn('pos_orders', 'kitchen_sent_at')) {
+    return res.status(503).json({ message: 'La migración del flujo de cocina debe aplicarse antes de avanzar pedidos.' });
+  }
+  if (!order.kitchen_sent_at) {
+    return res.status(409).json({ message: 'El mesero todavía no ha enviado este pedido completo a cocina.' });
   }
 
   const access = ensureWaiterCanOperateOrder(req.posSession, order);
@@ -2140,17 +2287,27 @@ app.post('/api/waiter/orders/:orderId/send-to-kitchen', requireActivation, requi
   if (!order) {
     return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
   }
+  if (!hasSqliteColumn('pos_orders', 'kitchen_sent_at')) {
+    return res.status(503).json({ message: 'La migración del flujo de cocina debe aplicarse antes de enviar pedidos.' });
+  }
 
   const access = ensureWaiterCanOperateOrder(req.posSession, order);
   if (!access.ok) {
     return res.status(access.statusCode).json({ message: access.message });
   }
 
-  const timestamp = nowIso();
+  if (order.status !== 'open') {
+    return res.status(409).json({ message: 'Solo puedes enviar o reenviar pedidos que aún no han iniciado preparación.' });
+  }
+  if (db.prepare('SELECT COUNT(*) AS count FROM pos_order_items WHERE order_id = ?').get(order.id).count === 0) {
+    return res.status(409).json({ message: 'Agrega productos al pedido antes de enviarlo a cocina.' });
+  }
 
-  appendOrderStatusHistory(order.id, order.status, order.status, req.posSession.user.name, 'waiter-apk', order.status === 'open'
-    ? 'Pedido confirmado por mesero y enviado a cocina. Queda pendiente de aceptación por cocina.'
-    : 'Pedido reenviado a cocina para seguimiento');
+  const timestamp = nowIso();
+  db.transaction(() => {
+    db.prepare('UPDATE pos_orders SET kitchen_sent_at = ?, updated_at = ? WHERE id = ?').run(timestamp, timestamp, order.id);
+    appendOrderStatusHistory(order.id, order.status, order.status, req.posSession.user.name, 'waiter-apk', 'Pedido confirmado por mesero y enviado a cocina. Queda pendiente de aceptación por cocina.');
+  })();
   notifyOperationsUpdated('order-sent-to-kitchen', {
     actor: req.posSession.user.actor,
     orderId: order.id,
@@ -2158,7 +2315,36 @@ app.post('/api/waiter/orders/:orderId/send-to-kitchen', requireActivation, requi
     fromStatus: order.status,
     toStatus: order.status,
   });
-  return res.json({ message: order.status === 'open' ? 'Pedido enviado a cocina. Cocina debe cambiarlo manualmente a preparación.' : 'Pedido reenviado a cocina para seguimiento.', order: getOrderById(order.id), kitchenDispatch: { sentAt: timestamp, source: 'waiter-apk' } });
+  return res.json({ message: 'Pedido enviado a cocina. Cocina debe cambiarlo manualmente a preparación.', order: getOrderById(order.id), kitchenDispatch: { sentAt: timestamp, source: 'waiter-apk' } });
+});
+
+app.post('/api/waiter/orders/:orderId/pick-up', requireActivation, requirePermission('order.edit'), requireAllowedActors(['administrador', 'mesero']), (req, res) => {
+  const order = db.prepare('SELECT * FROM pos_orders WHERE id = ?').get(req.params.orderId);
+  if (!order) {
+    return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
+  }
+
+  const access = ensureWaiterCanOperateOrder(req.posSession, order);
+  if (!access.ok) {
+    return res.status(access.statusCode).json({ message: access.message });
+  }
+  if (order.status !== 'ready') {
+    return res.status(409).json({ message: 'Solo puedes retirar de cocina un pedido que esté listo.' });
+  }
+
+  const timestamp = nowIso();
+  db.transaction(() => {
+    db.prepare('UPDATE pos_orders SET status = ?, updated_at = ? WHERE id = ?').run('picked_up', timestamp, order.id);
+    appendOrderStatusHistory(order.id, order.status, 'picked_up', req.posSession.user.name, 'waiter-apk', 'Mesero retira el pedido de cocina');
+  })();
+  notifyOperationsUpdated('order-status-updated', {
+    actor: req.posSession.user.actor,
+    orderId: order.id,
+    tableId: order.table_id ?? null,
+    fromStatus: order.status,
+    toStatus: 'picked_up',
+  });
+  return res.json({ message: 'Pedido retirado de cocina. Confirma la entrega cuando llegue a la mesa.', order: getOrderById(order.id) });
 });
 
 app.post('/api/waiter/orders/:orderId/mark-served', requireActivation, requirePermission('order.edit'), requireAllowedActors(['administrador', 'mesero']), (req, res) => {
@@ -2172,13 +2358,16 @@ app.post('/api/waiter/orders/:orderId/mark-served', requireActivation, requirePe
     return res.status(access.statusCode).json({ message: access.message });
   }
 
-  if (order.status !== 'ready') {
-    return res.status(409).json({ message: 'Solo puedes marcar como entregado un pedido que esté listo para entregar.' });
+  if (!['ready', 'picked_up'].includes(order.status)) {
+    return res.status(409).json({ message: 'Solo puedes marcar como entregado un pedido listo o retirado de cocina.' });
   }
 
-  db.prepare('UPDATE pos_orders SET status = ?, billing_status = ?, updated_at = ? WHERE id = ?').run('served', 'payable', nowIso(), order.id);
-  appendOrderStatusHistory(order.id, order.status, 'served', req.posSession.user.name, 'waiter-apk', 'Mesero confirma entrega final en mesa y habilita cobro');
-  notifyOperationsUpdated('order-status-updated', { actor: req.posSession.user.actor, orderId: order.id, tableId: order.table_id ?? null, fromStatus: order.status, toStatus: 'served' });
+  const timestamp = nowIso();
+  db.transaction(() => {
+    db.prepare('UPDATE pos_orders SET status = ?, billing_status = ?, updated_at = ? WHERE id = ?').run('served', 'payable', timestamp, order.id);
+    appendOrderStatusHistory(order.id, order.status, 'served', req.posSession.user.name, 'waiter-apk', 'Mesero confirma entrega final en mesa y habilita cobro');
+  })();
+  notifyOperationsUpdated('order-delivered', { actor: req.posSession.user.actor, orderId: order.id, tableId: order.table_id ?? null, fromStatus: order.status, toStatus: 'served' });
   return res.json({ message: 'Pedido marcado como entregado en mesa. Caja ya puede cobrar esta cuenta.', order: getOrderById(order.id) });
 });
 
@@ -2394,6 +2583,9 @@ app.post('/api/waiter/orders/:orderId/request-billing', requireActivation, requi
   if (!access.ok) {
     return res.status(access.statusCode).json({ message: access.message });
   }
+  if (order.status !== 'served' || !['payable', 'partially_paid'].includes(order.billingStatus)) {
+    return res.status(409).json({ message: 'Solo puedes solicitar cobro después de confirmar la entrega en mesa.' });
+  }
 
   const alertId = createServiceAlert({
     tableId: order.tableId ?? null,
@@ -2530,6 +2722,9 @@ app.post('/api/public/qr/tables/:id/order', requireActivation, (req, res) => {
   if (!payload.settings.allowSelfOrder) {
     return res.status(403).json({ message: 'Esta mesa no permite autoservicio desde QR.' });
   }
+  if (!hasSqliteColumn('pos_orders', 'kitchen_sent_at')) {
+    return res.status(503).json({ message: 'La migración del flujo de cocina debe aplicarse antes de recibir pedidos QR.' });
+  }
 
   const lines = Array.isArray(req.body?.items) ? req.body.items : [];
   if (lines.length === 0) {
@@ -2576,6 +2771,11 @@ app.post('/api/public/qr/tables/:id/order', requireActivation, (req, res) => {
   }
 
   recalculateOrder(orderId);
+  const kitchenSentAt = nowIso();
+  db.transaction(() => {
+    db.prepare('UPDATE pos_orders SET kitchen_sent_at = ?, updated_at = ? WHERE id = ?').run(kitchenSentAt, kitchenSentAt, orderId);
+    appendOrderStatusHistory(orderId, 'open', 'open', requestedWaiter, 'qr', 'Pedido QR enviado automáticamente a cocina');
+  })();
   createServiceAlert({
     tableId: payload.table.id,
     orderId,
@@ -2643,11 +2843,6 @@ app.get('/api/session', (req, res) => {
 });
 
 app.post('/api/session/login', (req, res) => {
-  const activation = getActivationStatus();
-  if (!activation.activated) {
-    return res.status(403).json({ message: 'Debes activar el sistema antes de iniciar sesión local.' });
-  }
-
   const terminalId = resolveTerminalId(req.body?.terminalId);
   const userId = String(req.body?.userId ?? '').trim();
   const pin = String(req.body?.pin ?? '').trim();
@@ -3339,51 +3534,75 @@ app.patch('/api/orders/:id/discount', requireActivation, requirePermission('orde
   return res.json({ message: 'Descuento aplicado correctamente.', order: getOrderById(order.id) });
 });
 
-app.post('/api/orders/:id/pay', requireActivation, requirePermission('order.pay'), (req, res) => {
-  const order = db.prepare('SELECT * FROM pos_orders WHERE id = ?').get(req.params.id);
-  if (!order) {
-    return res.status(404).json({ message: 'La cuenta seleccionada no existe.' });
+app.get('/api/cash-session', requireActivation, requireFinanceSchema, requirePermission('order.pay'), requireAllowedActors(['administrador', 'cajero']), (_req, res) => {
+  return res.json({ cashSession: getOpenCashSession(db) });
+});
+
+app.post('/api/cash-session/open', requireActivation, requireFinanceSchema, requirePermission('order.pay'), requireAllowedActors(['administrador', 'cajero']), (req, res) => {
+  try {
+    const cashSession = openCashSession(db, {
+      openingAmountCop: req.body?.openingAmountCop,
+      cashierUserId: req.posSession.user.id,
+      timestamp: nowIso(),
+    });
+    notifyOperationsUpdated('cash-session-updated', { actor: req.posSession.user.actor });
+    return res.status(201).json({ message: 'Caja principal abierta correctamente.', cashSession });
+  } catch (error) {
+    return res.status(error?.statusCode ?? 500).json({ message: error?.message ?? 'No se pudo abrir la caja principal.' });
   }
+});
 
-  if (order.billing_status !== 'payable') {
-    return res.status(409).json({ message: 'Solo puedes cobrar cuentas que estén por cobrar.' });
+app.post('/api/cash-session/close', requireActivation, requireFinanceSchema, requirePermission('order.pay'), requireAllowedActors(['administrador', 'cajero']), (req, res) => {
+  try {
+    const cashSession = closeCashSession(db, {
+      sessionId: String(req.body?.sessionId ?? ''),
+      countedAmountCop: req.body?.countedAmountCop,
+      cashierUserId: req.posSession.user.id,
+      timestamp: nowIso(),
+    });
+    notifyOperationsUpdated('cash-session-updated', { actor: req.posSession.user.actor });
+    return res.json({ message: 'Caja principal cerrada. Revisa el arqueo y la diferencia.', cashSession });
+  } catch (error) {
+    return res.status(error?.statusCode ?? 500).json({ message: error?.message ?? 'No se pudo cerrar la caja principal.' });
   }
+});
 
-  if (order.status !== 'served') {
-    return res.status(409).json({ message: 'Solo puedes cobrar un pedido que ya fue entregado en mesa.' });
+app.post('/api/orders/:id/pay', requireActivation, requireFinanceSchema, requirePermission('order.pay'), requireAllowedActors(['administrador', 'cajero']), (req, res) => {
+  try {
+    const result = recordOrderPayments(db, {
+      orderId: req.params.id,
+      tenders: req.body?.tenders,
+      cashierUserId: req.posSession.user.id,
+      cashierName: req.posSession.user.name,
+      timestamp: nowIso(),
+    });
+    const order = getOrderById(req.params.id);
+    const settings = getOperationalSettings();
+
+    notifyOperationsUpdated(result.closed ? 'order-paid' : 'order-payment-recorded', {
+      actor: req.posSession.user.actor,
+      orderId: req.params.id,
+      tableId: order?.tableId ?? null,
+    });
+
+    const message = result.closed
+      ? 'Saldo pagado y cuenta cerrada. La mesa se liberó si no quedan otras cuentas activas.'
+      : `Abono registrado. Saldo pendiente: ${result.balanceDueCop.toLocaleString('es-CO')} COP.`;
+    return res.json({
+      message,
+      order,
+      paymentIds: result.paymentIds,
+      idempotent: result.idempotent,
+      balanceDueCop: result.balanceDueCop,
+      receipt: result.closed && settings.printReceipts ? buildReceiptPayload(req.params.id) : null,
+    });
+  } catch (error) {
+    return res.status(error?.statusCode ?? 500).json({ message: error?.message ?? 'No se pudo registrar el pago.' });
   }
-
-  const settings = getOperationalSettings();
-  const timestamp = nowIso();
-
-  db.prepare('UPDATE pos_orders SET billing_status = ?, status = ?, paid_at = ?, closed_at = ?, updated_at = ? WHERE id = ?').run('paid', 'closed', timestamp, timestamp, timestamp, order.id);
-
-  const remainingOpenAccounts = db.prepare(`
-    SELECT COUNT(*) as total
-    FROM pos_orders
-    WHERE table_id = ? AND status != 'closed' AND id != ?
-  `).get(order.table_id, order.id).total;
-
-  if (remainingOpenAccounts === 0 && order.table_id) {
-    db.prepare('UPDATE dining_tables SET status = ?, active_order_id = ?, waiter = ?, reserved_for = ?, reserved_at = ?, updated_at = ? WHERE id = ?').run('available', null, null, null, null, timestamp, order.table_id);
-  } else if (order.table_id) {
-    const nextActiveAccount = db.prepare(`
-      SELECT id
-      FROM pos_orders
-      WHERE table_id = ? AND status != 'closed'
-      ORDER BY account_index ASC, opened_at ASC
-      LIMIT 1
-    `).get(order.table_id);
-    db.prepare('UPDATE dining_tables SET active_order_id = ?, updated_at = ? WHERE id = ?').run(nextActiveAccount?.id ?? null, timestamp, order.table_id);
-  }
-
-  appendOrderStatusHistory(order.id, order.status, 'closed', order.waiter ?? null, 'pos', settings.printReceipts ? 'Cobro procesado en caja con impresión automática.' : 'Cobro procesado en caja.');
-  notifyOperationsUpdated('order-paid', { actor: req.posSession.user.actor, orderId: order.id, tableId: order.table_id ?? null });
-  return res.json({ message: settings.printReceipts ? 'Pago registrado, cuenta cerrada e impresión preparada automáticamente.' : 'Pago registrado y cuenta cerrada.', order: getOrderById(order.id), receipt: settings.printReceipts ? buildReceiptPayload(order.id) : null });
 });
 
 app.get('/api/orders/active', requireActivation, requireOperationalSession, requireAllowedActors(['administrador', 'mesero', 'cajero', 'cocina']), (_req, res) => {
-  return res.json(getActiveOrdersPayload());
+  return res.json(getActiveOrdersPayload(_req.posSession.user.actor));
 });
 
 app.post('/api/orders/:id/items', requireActivation, requirePermission('order.edit'), (req, res) => {
@@ -3472,6 +3691,12 @@ app.patch('/api/orders/:id/status', requireActivation, requirePermission('kitche
   if (!order) {
     return res.status(404).json({ message: 'El pedido seleccionado no existe.' });
   }
+  if (!hasSqliteColumn('pos_orders', 'kitchen_sent_at')) {
+    return res.status(503).json({ message: 'La migración del flujo de cocina debe aplicarse antes de avanzar pedidos.' });
+  }
+  if (order.status === 'open' && !order.kitchen_sent_at) {
+    return res.status(409).json({ message: 'El pedido aún no ha sido enviado por el mesero a cocina.' });
+  }
 
   const nextStatus = String(req.body?.status ?? '');
   const allowedStatuses = ['open', 'preparing', 'ready'];
@@ -3495,8 +3720,11 @@ app.patch('/api/orders/:id/status', requireActivation, requirePermission('kitche
     ? 'payable'
     : order.billing_status ?? 'in_progress';
 
-  db.prepare('UPDATE pos_orders SET status = ?, billing_status = ?, updated_at = ? WHERE id = ?').run(nextStatus, nextBillingStatus, nowIso(), order.id);
-  appendOrderStatusHistory(order.id, order.status, nextStatus, order.waiter ?? null, 'kitchen', 'Cambio de estado operativo de cocina');
+  const timestamp = nowIso();
+  db.transaction(() => {
+    db.prepare('UPDATE pos_orders SET status = ?, billing_status = ?, updated_at = ? WHERE id = ?').run(nextStatus, nextBillingStatus, timestamp, order.id);
+    appendOrderStatusHistory(order.id, order.status, nextStatus, order.waiter ?? null, 'kitchen', 'Cambio de estado operativo de cocina');
+  })();
   notifyOperationsUpdated('order-status-updated', { actor: req.posSession.user.actor, orderId: order.id, tableId: order.table_id ?? null, fromStatus: order.status, toStatus: nextStatus });
   return res.json({ message: 'Estado del pedido actualizado.', order: getOrderById(order.id) });
 });

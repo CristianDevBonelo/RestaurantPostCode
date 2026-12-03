@@ -33,18 +33,18 @@ export function resolveOperationalFeedback(event: OperationsEventMessage, actor:
     };
   }
 
-  if ((event.type === 'order-opened' || event.type === 'order-item-added' || event.type === 'customer-qr-order-created') && actor === 'cocina') {
+  if (event.type === 'customer-qr-order-created' && actor === 'cocina') {
     return {
-      title: 'Nuevo flujo para cocina',
-      message: 'Entró un pedido nuevo o una actualización de pedido que requiere atención de producción.',
+      title: 'Nuevo pedido desde QR',
+      message: 'Llegó un pedido de cliente a la cola de cocina. Revísalo antes de iniciar preparación.',
       tone: 'incoming',
     };
   }
 
-  if ((event.type === 'order-opened' || event.type === 'order-item-added' || event.type === 'customer-qr-order-created') && isCashierLike(actor)) {
+  if (event.type === 'customer-qr-order-created' && isCashierLike(actor)) {
     return {
-      title: 'Movimiento operativo',
-      message: 'Se registró un pedido nuevo o una actualización que impacta caja y seguimiento operativo.',
+      title: 'Pedido desde QR',
+      message: 'Se recibió un pedido de cliente para seguimiento operativo y de caja.',
       tone: 'incoming',
     };
   }
@@ -91,11 +91,11 @@ export function resolveOperationalFeedback(event: OperationsEventMessage, actor:
     };
   }
 
-  if (event.type === 'order-status-updated' && event.actor === 'mesero' && isCashierLike(actor)) {
+  if (event.type === 'order-delivered' && actor === 'cajero') {
     return {
-      title: 'Entrega confirmada',
-      message: 'Mesero confirmó un cambio operativo del pedido. Revisa la cuenta si ya corresponde cobrar.',
-      tone: 'confirmation',
+      title: 'Pedido listo para cobrar',
+      message: 'El mesero confirmó la entrega en mesa. La cuenta ya está habilitada para cobro.',
+      tone: 'incoming',
     };
   }
 

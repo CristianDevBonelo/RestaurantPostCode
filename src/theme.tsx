@@ -7,40 +7,41 @@ const STORAGE_KEY = 'resto-pos-design-theme';
 const STORAGE_META_KEY = 'resto-pos-design-theme-meta';
 
 const LIGHT_THEME: ThemeVars = {
-  '--bg-base': '#F5F3EF',
-  '--bg-surface': '#FFFFFF',
-  '--bg-card': '#EDEAE4',
-  '--bg-sidebar': '#E8E5DF',
-  '--bg-input': '#FFFFFF',
-  '--bg-overlay': 'rgba(0,0,0,0.42)',
-  '--bg-hover': 'rgba(0,0,0,0.04)',
-  '--accent': '#C9963A',
-  '--accent-hover': '#B8842E',
-  '--accent-subtle': 'rgba(201,150,58,0.12)',
-  '--accent-fg': '#FFFFFF',
-  '--text-primary': '#0F0F0F',
-  '--text-secondary': '#4A4A4A',
-  '--text-muted': '#888888',
-  '--text-disabled': '#BBBBBB',
-  '--text-on-accent': '#FFFFFF',
-  '--border': '#DDDAD4',
-  '--border-strong': '#C8C5BF',
-  '--border-focus': '#C9963A',
-  '--success': '#2E7D52',
-  '--success-bg': '#EBF6F0',
-  '--warning': '#A05F00',
-  '--warning-bg': '#FFF4DE',
-  '--error': '#C0392B',
-  '--error-bg': '#FDEDEC',
-  '--info': '#1A6EBD',
-  '--info-bg': '#E8F2FD',
-  '--status-available': '#2E7D52',
-  '--status-occupied': '#C9963A',
-  '--status-reserved': '#1A6EBD',
-  '--status-cleaning': '#888888',
-  '--font-display': "'DM Sans', system-ui, sans-serif",
-  '--font-body': "'Inter', system-ui, sans-serif",
-  '--font-mono': "'DM Mono', 'Courier New', monospace",
+  '--bg-base': '#F6F8FC',
+  '--bg-surface': 'rgba(255,255,255,.72)',
+  '--bg-card': 'rgba(10,20,40,.035)',
+  '--bg-sidebar': 'rgba(246,248,252,.82)',
+  '--bg-input': 'rgba(255,255,255,.7)',
+  '--bg-overlay': 'rgba(10,20,40,.38)',
+  '--bg-hover': 'rgba(10,20,40,.035)',
+  '--accent': '#1668D9',
+  '--accent-hover': '#0F55B8',
+  '--accent-subtle': 'rgba(22,104,217,.1)',
+  '--accent-ring': 'rgba(22,104,217,.3)',
+  '--accent-fg': '#0B0D12',
+  '--text-primary': '#0B0D12',
+  '--text-secondary': 'rgba(11,13,18,.8)',
+  '--text-muted': 'rgba(11,13,18,.6)',
+  '--text-disabled': 'rgba(11,13,18,.4)',
+  '--text-on-accent': '#0B0D12',
+  '--border': 'rgba(11,13,18,.12)',
+  '--border-strong': 'rgba(11,13,18,.2)',
+  '--border-focus': '#1668D9',
+  '--success': '#0F9D63',
+  '--success-bg': 'rgba(15,157,99,.1)',
+  '--warning': '#B7791F',
+  '--warning-bg': 'rgba(183,121,31,.12)',
+  '--error': '#D92D34',
+  '--error-bg': 'rgba(217,45,52,.09)',
+  '--info': '#1668D9',
+  '--info-bg': 'rgba(22,104,217,.1)',
+  '--status-available': '#0F9D63',
+  '--status-occupied': '#B7791F',
+  '--status-reserved': '#1668D9',
+  '--status-cleaning': 'rgba(11,13,18,.6)',
+  '--font-display': "'Geist', 'Segoe UI', system-ui, sans-serif",
+  '--font-body': "'Geist', 'Segoe UI', system-ui, sans-serif",
+  '--font-mono': "'Geist Mono', 'Cascadia Code', Consolas, monospace",
   '--text-2xs': '0.625rem',
   '--text-xs': '0.6875rem',
   '--text-sm': '0.8125rem',
@@ -58,20 +59,30 @@ const LIGHT_THEME: ThemeVars = {
   '--radius-sm': '8px',
   '--radius-md': '12px',
   '--radius-lg': '16px',
-  '--radius-xl': '24px',
+  '--radius-xl': '20px',
   '--radius-full': '9999px',
-  '--button-radius': '10px',
+  '--button-radius': '11px',
   '--button-font-weight': '500',
   '--button-letter-spacing': '0em',
   '--button-text-transform': 'none',
   '--button-shadow': 'none',
-  '--shadow-xs': '0 1px 2px rgba(0,0,0,0.05)',
-  '--shadow-sm': '0 1px 4px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.05)',
-  '--shadow-md': '0 4px 12px rgba(0,0,0,0.10), 0 2px 4px rgba(0,0,0,0.06)',
-  '--shadow-lg': '0 8px 24px rgba(0,0,0,0.12), 0 4px 8px rgba(0,0,0,0.07)',
-  '--shadow-xl': '0 20px 48px rgba(0,0,0,0.15)',
-  '--sidebar-w': '60px',
-  '--topbar-h': '56px',
+  '--input-radius': '11px',
+  '--input-border-width': '1px',
+  '--input-padding-y': '0.55rem',
+  '--input-padding-x': '0.8rem',
+  '--badge-radius': '7px',
+  '--badge-font-weight': '500',
+  '--badge-letter-spacing': '0em',
+  '--card-radius': '16px',
+  '--card-border-width': '1px',
+  '--card-shadow': 'none',
+  '--shadow-xs': '0 1px 2px rgba(20,40,80,.05)',
+  '--shadow-sm': '0 8px 24px rgba(20,40,80,.08)',
+  '--shadow-md': '0 16px 40px rgba(20,40,80,.12)',
+  '--shadow-lg': '0 24px 60px -16px rgba(20,40,80,.28), 0 0 0 1px rgba(11,13,18,.06)',
+  '--shadow-xl': '0 24px 60px -16px rgba(20,40,80,.28), 0 0 0 1px rgba(11,13,18,.06)',
+  '--sidebar-w': '252px',
+  '--topbar-h': '64px',
   '--order-panel-w': '316px',
   '--grid-gap': '16px',
   '--grid-gap-sm': '8px',
@@ -79,40 +90,41 @@ const LIGHT_THEME: ThemeVars = {
 };
 
 const DARK_THEME: ThemeVars = {
-  '--bg-base': '#0D0D0D',
-  '--bg-surface': '#161616',
-  '--bg-card': '#1E1E1E',
-  '--bg-sidebar': '#111111',
-  '--bg-input': '#1A1A1A',
-  '--bg-overlay': 'rgba(0,0,0,0.72)',
-  '--bg-hover': 'rgba(255,255,255,0.04)',
-  '--accent': '#D4A843',
-  '--accent-hover': '#E8BC5A',
-  '--accent-subtle': 'rgba(212,168,67,0.15)',
-  '--accent-fg': '#111111',
-  '--text-primary': '#F0F0F0',
-  '--text-secondary': '#A0A0A0',
-  '--text-muted': '#5A5A5A',
-  '--text-disabled': '#333333',
-  '--text-on-accent': '#111111',
-  '--border': '#242424',
-  '--border-strong': '#363636',
-  '--border-focus': '#D4A843',
-  '--success': '#4CAF50',
-  '--success-bg': '#132218',
-  '--warning': '#FF9800',
-  '--warning-bg': '#251800',
-  '--error': '#F44336',
-  '--error-bg': '#220E0E',
-  '--info': '#42A5F5',
-  '--info-bg': '#081A28',
-  '--status-available': '#4CAF50',
-  '--status-occupied': '#D4A843',
-  '--status-reserved': '#42A5F5',
-  '--status-cleaning': '#7A7A7A',
-  '--font-display': "'DM Sans', system-ui, sans-serif",
-  '--font-body': "'Inter', system-ui, sans-serif",
-  '--font-mono': "'DM Mono', 'Courier New', monospace",
+  '--bg-base': '#050506',
+  '--bg-surface': 'rgba(16,16,18,.72)',
+  '--bg-card': 'rgba(255,255,255,.035)',
+  '--bg-sidebar': 'rgba(5,5,6,.78)',
+  '--bg-input': 'rgba(0,0,0,.35)',
+  '--bg-overlay': 'rgba(0,0,0,.6)',
+  '--bg-hover': 'rgba(255,255,255,.035)',
+  '--accent': '#3D9BFF',
+  '--accent-hover': '#1F7FF0',
+  '--accent-subtle': 'rgba(61,155,255,.13)',
+  '--accent-ring': 'rgba(61,155,255,.32)',
+  '--accent-fg': '#F6F6F7',
+  '--text-primary': '#F6F6F7',
+  '--text-secondary': 'rgba(255,255,255,.78)',
+  '--text-muted': 'rgba(255,255,255,.52)',
+  '--text-disabled': 'rgba(255,255,255,.32)',
+  '--text-on-accent': '#F6F6F7',
+  '--border': 'rgba(255,255,255,.10)',
+  '--border-strong': 'rgba(255,255,255,.18)',
+  '--border-focus': '#3D9BFF',
+  '--success': '#4ADE9F',
+  '--success-bg': 'rgba(74,222,159,.12)',
+  '--warning': '#FBBF24',
+  '--warning-bg': 'rgba(251,191,36,.12)',
+  '--error': '#FF5A5F',
+  '--error-bg': 'rgba(255,90,95,.13)',
+  '--info': '#3D9BFF',
+  '--info-bg': 'rgba(61,155,255,.13)',
+  '--status-available': '#4ADE9F',
+  '--status-occupied': '#FBBF24',
+  '--status-reserved': '#3D9BFF',
+  '--status-cleaning': 'rgba(255,255,255,.52)',
+  '--font-display': "'Geist', 'Segoe UI', system-ui, sans-serif",
+  '--font-body': "'Geist', 'Segoe UI', system-ui, sans-serif",
+  '--font-mono': "'Geist Mono', 'Cascadia Code', Consolas, monospace",
   '--text-2xs': '0.625rem',
   '--text-xs': '0.6875rem',
   '--text-sm': '0.8125rem',
@@ -130,20 +142,30 @@ const DARK_THEME: ThemeVars = {
   '--radius-sm': '8px',
   '--radius-md': '12px',
   '--radius-lg': '16px',
-  '--radius-xl': '24px',
+  '--radius-xl': '20px',
   '--radius-full': '9999px',
-  '--button-radius': '10px',
+  '--button-radius': '11px',
   '--button-font-weight': '500',
   '--button-letter-spacing': '0em',
   '--button-text-transform': 'none',
   '--button-shadow': 'none',
-  '--shadow-xs': '0 1px 2px rgba(0,0,0,0.45)',
-  '--shadow-sm': '0 1px 4px rgba(0,0,0,0.55), 0 1px 2px rgba(0,0,0,0.40)',
-  '--shadow-md': '0 4px 12px rgba(0,0,0,0.65), 0 2px 4px rgba(0,0,0,0.45)',
-  '--shadow-lg': '0 8px 24px rgba(0,0,0,0.75), 0 4px 8px rgba(0,0,0,0.55)',
-  '--shadow-xl': '0 20px 48px rgba(0,0,0,0.85)',
-  '--sidebar-w': '60px',
-  '--topbar-h': '56px',
+  '--input-radius': '11px',
+  '--input-border-width': '1px',
+  '--input-padding-y': '0.55rem',
+  '--input-padding-x': '0.8rem',
+  '--badge-radius': '7px',
+  '--badge-font-weight': '500',
+  '--badge-letter-spacing': '0em',
+  '--card-radius': '16px',
+  '--card-border-width': '1px',
+  '--card-shadow': 'none',
+  '--shadow-xs': '0 1px 2px rgba(0,0,0,.25)',
+  '--shadow-sm': '0 8px 24px rgba(0,0,0,.24)',
+  '--shadow-md': '0 16px 40px rgba(0,0,0,.38)',
+  '--shadow-lg': '0 24px 60px -12px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.05)',
+  '--shadow-xl': '0 24px 60px -12px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.05)',
+  '--sidebar-w': '252px',
+  '--topbar-h': '64px',
   '--order-panel-w': '316px',
   '--grid-gap': '16px',
   '--grid-gap-sm': '8px',
@@ -151,24 +173,47 @@ const DARK_THEME: ThemeVars = {
 };
 
 const DEFAULT_THEME: DesignThemeConfig = {
-  mode: 'light',
+  mode: 'dark',
   light: LIGHT_THEME,
   dark: DARK_THEME,
 };
 
+const LEGACY_THEME_MARKERS = {
+  light: {
+    '--bg-base': '#F5F3EF',
+    '--bg-surface': '#FFFFFF',
+    '--font-display': "'DM Sans', system-ui, sans-serif",
+  },
+  dark: {
+    '--bg-base': '#0D0D0D',
+    '--bg-surface': '#161616',
+    '--font-display': "'DM Sans', system-ui, sans-serif",
+  },
+};
+
+function isLegacyTheme(config: DesignThemeConfig) {
+  return (['light', 'dark'] as const).every((mode) =>
+    Object.entries(LEGACY_THEME_MARKERS[mode]).every(([key, value]) => config[mode][key] === value),
+  );
+}
+
+function upgradeLegacyTheme(config: DesignThemeConfig): DesignThemeConfig {
+  return isLegacyTheme(config) ? DEFAULT_THEME : config;
+}
+
 const FONT_OPTIONS = {
   display: [
-    { label: 'DM Sans', value: "'DM Sans', system-ui, sans-serif" },
-    { label: 'Inter', value: "'Inter', system-ui, sans-serif" },
+    { label: 'Geist', value: "'Geist', 'Segoe UI', system-ui, sans-serif" },
+    { label: 'Geist Mono', value: "'Geist Mono', 'Cascadia Code', Consolas, monospace" },
     { label: 'Georgia', value: "Georgia, 'Times New Roman', serif" },
   ],
   body: [
-    { label: 'Inter', value: "'Inter', system-ui, sans-serif" },
-    { label: 'DM Sans', value: "'DM Sans', system-ui, sans-serif" },
+    { label: 'Geist', value: "'Geist', 'Segoe UI', system-ui, sans-serif" },
+    { label: 'Geist Mono', value: "'Geist Mono', 'Cascadia Code', Consolas, monospace" },
     { label: 'System UI', value: 'system-ui, sans-serif' },
   ],
   mono: [
-    { label: 'DM Mono', value: "'DM Mono', 'Courier New', monospace" },
+    { label: 'Geist Mono', value: "'Geist Mono', 'Cascadia Code', Consolas, monospace" },
     { label: 'Courier New', value: "'Courier New', monospace" },
     { label: 'Monospace', value: 'monospace' },
   ],
@@ -209,11 +254,11 @@ function loadStoredTheme(): DesignThemeConfig {
       return DEFAULT_THEME;
     }
 
-    return {
+    return upgradeLegacyTheme({
       mode: parsed.mode === 'dark' ? 'dark' : 'light',
       light: mergeThemeVars(LIGHT_THEME, parsed.light),
       dark: mergeThemeVars(DARK_THEME, parsed.dark),
-    };
+    });
   } catch {
     return DEFAULT_THEME;
   }
@@ -315,6 +360,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 function applyThemeToDocument(mode: ThemeMode, vars: ThemeVars) {
   const root = document.documentElement;
   root.classList.toggle('dark', mode === 'dark');
+  root.classList.toggle('light', mode === 'light');
   for (const [key, value] of Object.entries(vars)) {
     root.style.setProperty(key, value);
   }
@@ -335,7 +381,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const bootstrap = async () => {
       setIsLoading(true);
       try {
-        const persisted = await fetchDesignTheme();
+        const persisted = upgradeLegacyTheme(await fetchDesignTheme());
         if (!cancelled) {
           const localDraft = loadStoredTheme();
           const localMeta = loadThemeMeta();
@@ -389,7 +435,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
             return;
           }
 
-          const persisted = await fetchDesignTheme();
+          const persisted = upgradeLegacyTheme(await fetchDesignTheme());
           setConfig((current) => JSON.stringify(current) === JSON.stringify(persisted) ? current : persisted);
           persistTheme(persisted);
           persistThemeMeta({ dirty: false });

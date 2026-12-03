@@ -187,7 +187,7 @@ export default function SettingsScreen() {
   const disabledPermissionCount = useMemo(() => selectedRolePermissions.reduce((total, group) => total + group.items.filter((item) => !item.enabled).length, 0), [selectedRolePermissions]);
   const selectedQrTable = useMemo(() => qrTables.find((entry) => entry.table.id === selectedQrTableId) ?? qrTables[0] ?? null, [qrTables, selectedQrTableId]);
   const readyOrders = useMemo(() => activeOrders.filter((order) => order.status === 'ready'), [activeOrders]);
-  const payableOrders = useMemo(() => activeOrders.filter((order) => order.billingStatus === 'payable'), [activeOrders]);
+  const payableOrders = useMemo(() => activeOrders.filter((order) => ['payable', 'partially_paid'].includes(order.billingStatus)), [activeOrders]);
   const notificationsTotal = serviceAlerts.length + readyOrders.length + payableOrders.length;
 
   const handleUiScaleChange = (screenId: Screen, value: string) => {
@@ -1463,17 +1463,17 @@ export default function SettingsScreen() {
                 </div>
 
                 <div className="grid gap-3 md:grid-cols-3">
-                  <div className="rounded-[14px] border p-4" style={{ borderColor: 'var(--border)', background: 'linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(237,234,228,0.9) 100%)' }}>
+                  <div className="rounded-[14px] border p-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)', backdropFilter: 'blur(16px) saturate(140%)' }}>
                     <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Alertas abiertas</p>
                     <p className="mt-2 text-[24px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{serviceAlerts.length}</p>
                     <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Solicitudes QR y operativas pendientes</p>
                   </div>
-                  <div className="rounded-[14px] border p-4" style={{ borderColor: 'var(--border)', background: 'linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(237,234,228,0.9) 100%)' }}>
+                  <div className="rounded-[14px] border p-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)', backdropFilter: 'blur(16px) saturate(140%)' }}>
                     <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Listos en cocina</p>
                     <p className="mt-2 text-[24px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{readyOrders.length}</p>
                     <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Pedidos preparados para entregar</p>
                   </div>
-                  <div className="rounded-[14px] border p-4" style={{ borderColor: 'var(--border)', background: 'linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(237,234,228,0.9) 100%)' }}>
+                  <div className="rounded-[14px] border p-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)', backdropFilter: 'blur(16px) saturate(140%)' }}>
                     <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Por cobrar</p>
                     <p className="mt-2 text-[24px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{payableOrders.length}</p>
                     <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Cuentas listas para cargar en POS</p>
@@ -1520,7 +1520,7 @@ export default function SettingsScreen() {
               }}
             >
               <div className="p-6 space-y-5">
-                <div className="rounded-[22px] border px-5 py-5" style={{ borderColor: 'rgba(255,255,255,0.08)', background: 'linear-gradient(145deg, rgba(255,255,255,0.96) 0%, rgba(245,243,239,0.94) 100%)', boxShadow: 'var(--shadow-xl)' }}>
+                <div className="rounded-[22px] border px-5 py-5" style={{ borderColor: 'var(--border)', background: 'linear-gradient(145deg, var(--bg-surface), var(--bg-card))', boxShadow: 'var(--shadow-xl)', backdropFilter: 'blur(16px) saturate(140%)' }}>
                   <div className="flex items-start justify-between gap-4 flex-wrap">
                     <div>
                       <p className="text-[12px] font-semibold uppercase tracking-[0.18em]" style={{ color: 'var(--accent)' }}>Panel unificado</p>
@@ -1535,17 +1535,17 @@ export default function SettingsScreen() {
                   </div>
 
                   <div className="mt-5 grid gap-3 md:grid-cols-3">
-                    <div className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'rgba(255,255,255,0.72)' }}>
+                    <div className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
                       <p className="text-[11px] font-semibold uppercase tracking-[0.16em]'" style={{ color: 'var(--text-muted)' }}>Solicitudes QR</p>
                       <p className="mt-2 text-[26px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{serviceAlerts.length}</p>
                       <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Atención, cuenta o pedidos creados por cliente</p>
                     </div>
-                    <div className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'rgba(255,255,255,0.72)' }}>
+                    <div className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
                       <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Pedidos listos</p>
                       <p className="mt-2 text-[26px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{readyOrders.length}</p>
                       <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Saltan directo a cocina para entrega</p>
                     </div>
-                    <div className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'rgba(255,255,255,0.72)' }}>
+                    <div className="rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
                       <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Cobros pendientes</p>
                       <p className="mt-2 text-[26px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{payableOrders.length}</p>
                       <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>Carga inmediata del pedido en POS</p>

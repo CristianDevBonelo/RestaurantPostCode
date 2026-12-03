@@ -1,16 +1,13 @@
-import type { ActivationStatus, LocalRole, LocalSession, LocalUser, PermissionKey } from './types';
+import type { LocalRole, LocalSession, LocalUser, PermissionKey } from './types';
 import { getTerminalId } from './terminal-id';
 import { resolveApiBase } from './api-base';
 
 interface SessionResponseBody {
-  activation: ActivationStatus;
   session: LocalSession | null;
   users: LocalUser[];
   roles: LocalRole[];
   message?: string;
 }
-
-interface ActivationResponseBody extends SessionResponseBody {}
 
 export class AuthApiError extends Error {
   statusCode?: number;
@@ -60,16 +57,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function fetchLocalSession() {
   return request<SessionResponseBody>(`/session?terminalId=${encodeURIComponent(getTerminalId())}`);
-}
-
-export async function activateSystem(input: { activationCode: string }) {
-  return request<ActivationResponseBody>('/activation/activate', {
-    method: 'POST',
-    body: JSON.stringify({
-      activationCode: input.activationCode,
-      terminalId: getTerminalId(),
-    }),
-  });
 }
 
 export async function loginLocalSession(input: { userId: string; pin: string }) {

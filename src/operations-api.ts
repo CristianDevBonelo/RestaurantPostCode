@@ -1,5 +1,5 @@
 import { getTerminalId } from './terminal-id';
-import type { OperationsEventMessage, PosOrder, PosOrderStatus, PublicQrTablePayload, QrEntryMode, ServiceAlert, Table, TableLocationType, TableQrConfiguration, TableStatus } from './types';
+import type { CashSession, OperationsEventMessage, PaymentTender, PosOrder, PosOrderStatus, PublicQrTablePayload, QrEntryMode, ServiceAlert, Table, TableLocationType, TableQrConfiguration, TableStatus } from './types';
 import { resolveApiBase } from './api-base';
 
 interface TablesResponseBody {
@@ -29,6 +29,13 @@ interface TableAccountsResponseBody {
 
 interface OrderResponseBody {
   order: PosOrder;
+  message?: string;
+  paymentIds?: string[];
+  idempotent?: boolean;
+}
+
+interface CashSessionResponseBody {
+  cashSession: CashSession | null;
   message?: string;
 }
 
@@ -151,8 +158,33 @@ export async function applyOrderDiscount(orderId: string, input: { discountCode?
   });
 }
 
-export async function settleOrderPayment(orderId: string) {
+export async function settleOrderPayment(orderId: string, tenders: PaymentTender[]) {
   return request<OrderResponseBody>(`/orders/${orderId}/pay`, 'registrar el pago de la cuenta', {
+    method: 'POST',
+    body: JSON.stringify({ tenders }),
+  });
+}
+
+export async function fetchCurrentCashSession() {
+  return request<CashSessionResponseBody>('/cash-session', 'consultar la sesión de caja');
+}
+
+export async function openCashSession(openingAmountCop: number) {
+  return request<CashSessionResponseBody>('/cash-session/open', 'abrir la caja principal', {
+    method: 'POST',
+    body: JSON.stringify({ openingAmountCop }),
+  });
+}
+
+export async function closeCashSession(sessionId: string, countedAmountCop: number) {
+  return request<CashSessionResponseBody>('/cash-session/close', 'cerrar la caja principal', {
+    method: 'POST',
+    body: JSON.stringify({ sessionId, countedAmountCop }),
+  });
+}
+
+export async function sendOrderToKitchen(orderId: string) {
+  return request<OrderResponseBody>(`/waiter/orders/${orderId}/send-to-kitchen`, 'enviar el pedido a cocina', {
     method: 'POST',
   });
 }

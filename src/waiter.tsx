@@ -15,6 +15,7 @@ import {
   fetchWaiterTableDetail,
   fetchWaiterTables,
   markWaiterOrderServed,
+  markWaiterOrderPickedUp,
   markWaiterAlertRead,
   requestWaiterBilling,
   selectWaiterAccount,
@@ -51,6 +52,7 @@ interface WaiterContextValue {
   requestBilling: (orderId: string) => Promise<{ ok: boolean; message: string }>;
   markAlertRead: (alertId: string) => Promise<{ ok: boolean; message: string }>;
   sendToKitchen: (orderId: string) => Promise<{ ok: boolean; message: string }>;
+  markOrderPickedUp: (orderId: string) => Promise<{ ok: boolean; message: string; order?: PosOrder }>;
   markOrderServed: (orderId: string) => Promise<{ ok: boolean; message: string; order?: PosOrder }>;
   createAdditionalAccount: (orderId: string) => Promise<{ ok: boolean; message: string; order?: PosOrder }>;
   activateAccount: (orderId: string, accountId: string) => Promise<{ ok: boolean; message: string; order?: PosOrder }>;
@@ -222,29 +224,19 @@ export function WaiterProvider({ children }: { children: ReactNode }) {
     reload,
     submitCartToTable: async (tableId, items, input) => {
       const mutation = await runMutation(
-        () => createWaiterTableOrder(tableId, { items, guests: input?.guests, notes: input?.notes }),
+        () => createWaiterTableOrder(tableId, {
+          items,
+          guests: input?.guests,
+          notes: input?.notes,
+          sendToKitchen: input?.sendToKitchen,
+        }),
         (result) => result.message ?? 'Pedido actualizado desde el cliente de mesero.',
-        false,
       );
-      if (!mutation.ok || !mutation.result) {
-        return { ok: false, message: mutation.message };
-      }
-
-      if (input?.sendToKitchen) {
-        const sendResult = await runMutation(
-          () => sendWaiterOrderToKitchen(mutation.result.order.id),
-          (result) => result.message ?? 'Pedido enviado a cocina.',
-          false,
-        );
-        await reload();
-        if (!sendResult.ok) {
-          return { ok: false, message: sendResult.message, order: mutation.result.order };
-        }
-        return { ok: true, message: sendResult.message, order: mutation.result.order };
-      }
-
-      await reload();
-      return { ok: true, message: mutation.message, order: mutation.result.order };
+      return {
+        ok: mutation.ok,
+        message: mutation.message,
+        order: mutation.result?.order,
+      };
     },
     getTableDetail: async (tableId) => fetchWaiterTableDetail(tableId),
     getOrderDetail: async (orderId) => fetchWaiterOrderDetail(orderId),
@@ -283,6 +275,13 @@ export function WaiterProvider({ children }: { children: ReactNode }) {
         (result) => result.message ?? 'Pedido enviado a cocina.',
       );
       return { ok: mutation.ok, message: mutation.message };
+    },
+    markOrderPickedUp: async (orderId) => {
+      const mutation = await runMutation(
+        () => markWaiterOrderPickedUp(orderId),
+        (result) => result.message ?? 'Pedido retirado de cocina.',
+      );
+      return { ok: mutation.ok, message: mutation.message, order: mutation.result?.order };
     },
     markOrderServed: async (orderId) => {
       const mutation = await runMutation(

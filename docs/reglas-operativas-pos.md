@@ -15,7 +15,8 @@ Este documento fija las reglas funcionales base del sistema POS offline-first pa
 
 - Responsable: mesero o administrador.
 - Significa: la mesa ya tiene pedido abierto, pero cocina aun no inicia preparacion.
-- Permite: agregar productos, ajustar comensales, dividir cuenta, transferir mesa, enviar a cocina.
+- Permite: agregar productos, ajustar comensales, dividir cuenta, transferir mesa y enviar la comanda completa a cocina.
+- La cocina solo recibe pedidos `open` que tengan `kitchen_sent_at`; el mesero los envía al confirmar la comanda completa y los pedidos QR se envían automáticamente. Caja y administracion pueden consultar los pedidos activos aunque aun no hayan sido enviados.
 - Prohibe: cobrar, cerrar, marcar listo.
 
 ### preparing
@@ -43,7 +44,7 @@ Este documento fija las reglas funcionales base del sistema POS offline-first pa
 
 - Responsable: mesero.
 - Significa: el cliente recibio el pedido en mesa.
-- Permite: caja puede cobrar la cuenta.
+- Permite: caja puede cobrar la cuenta mediante uno o varios abonos, en efectivo, transferencia y/o tarjeta.
 - Efecto obligatorio: billing_status pasa a payable.
 
 ### closed
@@ -62,12 +63,18 @@ Este documento fija las reglas funcionales base del sistema POS offline-first pa
 ### payable
 
 - Solo nace cuando la cuenta pasa a served.
-- Caja puede procesar el pago.
+- Caja puede procesar el pago si existe una sesion abierta de caja principal.
+
+### partially_paid
+
+- Se establece cuando uno o mas abonos dejan saldo pendiente.
+- El pedido operativo permanece `served`, la cuenta sigue activa y la mesa permanece ocupada.
+- Caja puede registrar mas abonos, sin superar el saldo pendiente.
 
 ### paid
 
-- Nace cuando caja registra el pago.
-- La cuenta debe quedar cerrada de forma irreversible.
+- Nace cuando caja registra pagos cuyo total neto aplicado liquida el saldo.
+- La cuenta queda `closed` y no se reabre ni libera su mesa si aun existen otras cuentas activas.
 
 ## Contrato De Mesa
 
@@ -94,7 +101,10 @@ Este documento fija las reglas funcionales base del sistema POS offline-first pa
 
 ## Contrato De Caja
 
-- Caja solo cobra cuentas served con billing_status payable.
+- Caja solo cobra cuentas `served` con billing_status `payable` o `partially_paid`, y requiere una sesion abierta de caja principal.
+- Una sesion inicia con saldo de apertura y se cierra con conteo real; el sistema guarda efectivo esperado y diferencia de arqueo.
+- Efectivo, transferencia y tarjeta pueden combinarse en un cobro. La caja confirma manualmente la recepcion de transferencias y pagos con datáfono; el sistema no afirma una confirmacion automatica del proveedor.
+- Los abonos no liberan la mesa. Solo el saldo cero cierra la cuenta y permite liberar o reasignar la mesa.
 - Caja no debe mutar estados de cocina ni de sala.
 - Al pagar la ultima cuenta abierta de la mesa, la mesa vuelve a available.
 - Si quedan otras cuentas abiertas, la mesa sigue occupied y debe seleccionar como activa la cuenta abierta mas antigua.

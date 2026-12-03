@@ -12,19 +12,19 @@ type BtnSize = 'xs' | 'sm' | 'md' | 'lg';
 const btnBase = 'inline-flex items-center justify-center gap-2 font-medium cursor-pointer border transition-all duration-150 select-none whitespace-nowrap touch-manipulation';
 
 const btnVariants: Record<BtnVariant, string> = {
-  primary:   'text-white border-transparent',
+  primary:   'border-transparent',
   secondary: 'border-transparent',
   ghost:     'border-transparent',
   outline:   'bg-transparent',
-  danger:    'text-white border-transparent',
+  danger:    'border-transparent',
   accent:    'border-transparent',
 };
 
 const btnSizes: Record<BtnSize, string> = {
-  xs: 'px-2.5 py-1 text-[11px] rounded-[6px]',
-  sm: 'px-3 py-1.5 text-[13px] rounded-[8px]',
-  md: 'px-4 py-2 text-[14px] rounded-[10px]',
-  lg: 'px-5 py-2.5 text-[15px] rounded-[12px]',
+  xs: 'px-2.5 py-1 text-[11px] rounded-[9px]',
+  sm: 'px-3 py-1.5 text-[13px] rounded-[9px]',
+  md: 'px-4 py-2 text-[14px] rounded-[11px]',
+  lg: 'px-5 py-2.5 text-[15px] rounded-[11px]',
 };
 
 interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -38,17 +38,17 @@ interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 export function Button({ variant = 'primary', size = 'md', children, fullWidth, loading, style, ...rest }: BtnProps) {
   const minHeight = size === 'xs' ? 32 : size === 'sm' ? 40 : 44;
   const variantStyle: React.CSSProperties =
-    variant === 'primary'   ? { background: 'var(--accent)', color: 'var(--accent-fg)' } :
-    variant === 'accent'    ? { background: 'var(--accent)', color: 'var(--accent-fg)' } :
-    variant === 'secondary' ? { background: 'var(--bg-card)', color: 'var(--text-primary)' } :
-    variant === 'ghost'     ? { background: 'transparent', color: 'var(--text-secondary)' } :
-    variant === 'outline'   ? { background: 'transparent', color: 'var(--accent)', borderColor: 'var(--accent)' } :
-    variant === 'danger'    ? { background: 'var(--error)', color: '#fff' } :
+    variant === 'primary'   ? { background: 'var(--accent-subtle)', color: 'var(--accent)', borderColor: 'color-mix(in srgb, var(--accent) 32%, transparent)' } :
+    variant === 'accent'    ? { background: 'var(--accent-subtle)', color: 'var(--accent)', borderColor: 'color-mix(in srgb, var(--accent) 32%, transparent)' } :
+    variant === 'secondary' ? { background: 'var(--bg-hover)', color: 'var(--text-secondary)', borderColor: 'var(--border-strong)' } :
+    variant === 'ghost'     ? { background: 'var(--bg-hover)', color: 'var(--text-secondary)', borderColor: 'var(--border)' } :
+    variant === 'outline'   ? { background: 'var(--accent-subtle)', color: 'var(--accent)', borderColor: 'color-mix(in srgb, var(--accent) 32%, transparent)' } :
+    variant === 'danger'    ? { background: 'var(--error-bg)', color: 'var(--error)', borderColor: 'color-mix(in srgb, var(--error) 32%, transparent)' } :
     {};
 
   return (
     <button
-      className={`${btnBase} ${btnVariants[variant]} ${btnSizes[size]} ${fullWidth ? 'w-full' : ''} ${rest.disabled || loading ? 'opacity-50 cursor-not-allowed' : 'hover:brightness-110 active:scale-[0.98]'}`}
+      className={`${btnBase} ${btnVariants[variant]} ${btnSizes[size]} ${fullWidth ? 'w-full' : ''} ${rest.disabled || loading ? 'opacity-50 cursor-not-allowed' : 'hover:brightness-110'}`}
       style={{
         borderRadius: 'var(--button-radius)',
         fontWeight: 'var(--button-font-weight)',
@@ -93,7 +93,7 @@ export function Badge({ variant = 'muted', children, dot, size = 'md' }: BadgePr
       ...s,
     }}>
       {dot && <span className="w-1.5 h-1.5 rounded-full bg-current" />}
-      {children}
+      <span style={{ fontFamily: 'var(--font-mono)' }}>{children}</span>
     </span>
   );
 }
@@ -114,7 +114,7 @@ export function Input({ icon, label, error, helper, className = '', style, ...re
 
   return (
     <div className="flex flex-col gap-1">
-      {label && <label htmlFor={inputId} className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>{label}</label>}
+      {label && <label htmlFor={inputId} className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>{label}</label>}
       <div className="relative">
         {icon && <span className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--text-muted)' }}>{icon}</span>}
         <input
@@ -124,6 +124,7 @@ export function Input({ icon, label, error, helper, className = '', style, ...re
             background: 'var(--bg-input)',
             border: `${error ? '1px' : 'var(--input-border-width)'} solid ${error ? 'var(--error)' : 'var(--border)'}`,
             color: 'var(--text-primary)',
+            minHeight: 40,
             borderRadius: 'var(--input-radius)',
             paddingTop: 'var(--input-padding-y)',
             paddingBottom: 'var(--input-padding-y)',
@@ -151,13 +152,14 @@ export function Card({ children, className = '', style, padding = 'md', onClick 
   const padMap = { none: '', sm: 'p-3', md: 'p-4', lg: 'p-6' };
   return (
     <div
-      className={`rounded-[14px] border ${padMap[padding]} ${onClick ? 'cursor-pointer hover:brightness-105 active:scale-[0.99] transition-all duration-150' : ''} ${className}`}
+      className={`border ${padMap[padding]} ${onClick ? 'cursor-pointer transition-all duration-150 hover:-translate-y-0.5' : ''} ${className}`}
       style={{
         background: 'var(--bg-card)',
         borderColor: 'var(--border)',
         borderWidth: 'var(--card-border-width)',
         borderRadius: 'var(--card-radius)',
         boxShadow: 'var(--card-shadow)',
+        backdropFilter: 'blur(16px) saturate(140%)',
         ...style,
       }}
       onClick={onClick}
@@ -175,12 +177,12 @@ interface StatCardProps { label: string; value: string; change?: string; positiv
 
 export function StatCard({ label, value, change, positive, icon, accent }: StatCardProps) {
   return (
-    <Card className="flex flex-col gap-3" style={accent ? { background: 'var(--accent)', borderColor: 'transparent' } : {}}>
+    <Card className="flex flex-col gap-3" style={accent ? { background: 'var(--accent-subtle)', borderColor: 'var(--accent-ring, var(--border))' } : {}}>
       <div className="flex items-start justify-between">
-        <p className="text-[12px] font-medium uppercase tracking-wide" style={{ color: accent ? 'rgba(0,0,0,0.6)' : 'var(--text-muted)' }}>{label}</p>
-        {icon && <span className="opacity-70" style={{ color: accent ? '#000' : 'var(--text-muted)' }}>{icon}</span>}
+        <p className="text-[12px] font-medium uppercase tracking-wide" style={{ color: accent ? 'var(--accent)' : 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{label}</p>
+        {icon && <span className="opacity-80" style={{ color: accent ? 'var(--accent)' : 'var(--text-muted)' }}>{icon}</span>}
       </div>
-      <p className="text-[28px] font-bold leading-none" style={{ fontFamily: 'var(--font-display)', color: accent ? '#000' : 'var(--text-primary)' }}>{value}</p>
+      <p className="text-[28px] font-bold leading-none tabular-nums" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>{value}</p>
       {change && (
         <p className="text-[11px] font-medium" style={{ color: positive ? 'var(--success)' : 'var(--error)' }}>
           {positive ? '▲' : '▼'} {change}
@@ -303,16 +305,22 @@ export function Modal({ open, onClose, title, children, width = 480, overlayStyl
    DS SELECT
    ═══════════════════════════════════════════════════════════ */
 
-interface SelectProps { options: { value: string; label: string }[]; value: string; onChange: (v: string) => void; label?: string; }
+interface SelectProps {
+  options: { value: string; label: string }[];
+  value: string;
+  onChange: (v: string) => void;
+  label?: string;
+  disabled?: boolean;
+}
 
-export function Select({ options, value, onChange, label }: SelectProps) {
+export function Select({ options, value, onChange, label, disabled = false }: SelectProps) {
   const selectId = useId();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const selectedOption = options.find((option) => option.value === value) ?? options[0];
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || disabled) return;
 
     const handlePointerDown = (event: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
@@ -333,7 +341,7 @@ export function Select({ options, value, onChange, label }: SelectProps) {
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open]);
+  }, [disabled, open]);
 
   return (
     <div ref={rootRef} className="flex flex-col gap-1 relative">
@@ -341,23 +349,28 @@ export function Select({ options, value, onChange, label }: SelectProps) {
       <button
         id={selectId}
         type="button"
+        disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className="w-full min-h-[44px] rounded-[10px] border px-3 py-2 text-[13px] outline-none cursor-pointer text-left flex items-center justify-between gap-3 transition-all duration-150 hover:brightness-105 touch-manipulation"
+        className="w-full min-h-[44px] rounded-[10px] border px-3 py-2 text-[13px] outline-none cursor-pointer text-left flex items-center justify-between gap-3 transition-all duration-150 hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 touch-manipulation"
         style={{
           background: 'var(--bg-input)',
           borderColor: open ? 'var(--accent)' : 'var(--border)',
           color: 'var(--text-primary)',
           boxShadow: open ? '0 0 0 3px var(--accent-subtle)' : 'none',
         }}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          if (!disabled) {
+            setOpen((prev) => !prev);
+          }
+        }}
       >
         <span className="truncate">{selectedOption?.label ?? 'Selecciona una opción'}</span>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`flex-shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}>
           <polyline points="6 9 12 15 18 9" />
         </svg>
       </button>
-      {open && (
+      {open && !disabled && (
         <div
           className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-[12px] border"
           style={{

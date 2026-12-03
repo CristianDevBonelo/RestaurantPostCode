@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "api": "node ./server/index.js",
+    "db:migrate:dry-run": "node ./server/database/migrate-cli.js",
+    "test:db": "node --test ./server/database/migrations.test.js",
     "control": "node ./server/control-panel.js",
     "dev": "vite --host 0.0.0.0",
     "dev:full": "concurrently -k -n API,WEB -c yellow,cyan \"npm:api\" \"npm:dev\"",

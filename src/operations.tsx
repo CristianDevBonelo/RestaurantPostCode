@@ -20,6 +20,7 @@ import {
   setTableStatus,
   subscribeToOperationsEvents,
   settleOrderPayment,
+  sendOrderToKitchen,
   updateTable,
   updateQrTable,
   updateOrderStatus,
@@ -31,7 +32,7 @@ import { getTerminalId, resolveTerminalStorageKey } from './terminal-id';
 import { primeMobileAudio, triggerMobileAlertFeedback } from './mobile-alerts';
 import { resolveOperationalFeedback } from './operations-feedback';
 import { useAuth } from './auth';
-import type { OperationsEventMessage, PosOrder, PosOrderItem, QrEntryMode, ServiceAlert, Table, TableLocationType, TableQrConfiguration, TableStatus } from './types';
+import type { OperationsEventMessage, PaymentTender, PosOrder, PosOrderItem, QrEntryMode, ServiceAlert, Table, TableLocationType, TableQrConfiguration, TableStatus } from './types';
 
 function getOperationsSelectionStorageKey() {
   return `resto-pos-selection:${resolveTerminalStorageKey()}`;
@@ -93,11 +94,12 @@ interface OperationsContextValue {
   openTableService: (tableId: string) => Promise<{ ok: boolean; message: string }>;
   changeTableStatus: (tableId: string, status: TableStatus) => Promise<{ ok: boolean; message: string }>;
   changeOrderStatus: (orderId: string, status: PosOrder['status']) => Promise<{ ok: boolean; message: string }>;
+  sendActiveOrderToKitchen: (orderId: string) => Promise<{ ok: boolean; message: string }>;
   addItemToActiveOrder: (menuItemId: string) => Promise<{ ok: boolean; message: string }>;
   addItemToTableOrder: (tableId: string, menuItemId: string) => Promise<{ ok: boolean; message: string }>;
   createNewAccountForActiveOrder: () => Promise<{ ok: boolean; message: string; orderId?: string }>;
   applyDiscountToActiveOrder: (input: { discountCode?: string; discountType: 'percent' | 'fixed'; discountValue: number }) => Promise<{ ok: boolean; message: string }>;
-  settleActiveOrderPayment: () => Promise<{ ok: boolean; message: string; order?: PosOrder }>;
+  settleActiveOrderPayment: (tenders: PaymentTender[]) => Promise<{ ok: boolean; message: string; order?: PosOrder }>;
   changeActiveOrderItemQuantity: (itemId: string, delta: number) => Promise<{ ok: boolean; message: string }>;
   removeItemFromActiveOrder: (itemId: string) => Promise<{ ok: boolean; message: string }>;
   setActiveOrderGuests: (guests: number) => Promise<{ ok: boolean; message: string }>;
@@ -107,54 +109,59 @@ interface OperationsContextValue {
 const OperationsContext = createContext<OperationsContextValue | null>(null);
 
 function mapFallbackOrder() {
-  const byId = new Map(
-    SAMPLE_ORDERS.map((order) => [
-      order.id,
-      (() => {
-        const derivedStatus = order.status === 'pending'
-          ? 'open'
-          : order.status === 'preparing'
-            ? 'preparing'
-            : order.status === 'ready'
-              ? 'ready'
-              : 'served';
+  const byId = new Map<string, PosOrder>();
 
-        return {
-          id: order.id,
-          number: order.number,
-          tableId: order.tableId,
-          tableNumber: order.tableNumber,
-          waiter: order.waiter,
-          guests: order.guests,
-          notes: order.notes,
-          status: derivedStatus,
-          billingStatus: derivedStatus === 'served' ? 'payable' : 'in_progress',
-          flatFee: order.flatFee,
-          vatRate: order.vatRate,
-          servingFeeRate: order.servingFeeRate,
-          subtotal: order.items.reduce((sum, line) => sum + (line.item.price * line.quantity), 0),
-          vat: 0,
-          serving: order.items.reduce((sum, line) => sum + (line.item.price * line.quantity), 0) * order.servingFeeRate,
-          flatTotal: order.flatFee * order.guests,
-          total: 0,
-          items: order.items.map((line, index) => ({
-            id: `${order.id}-${index}`,
-            menuItemId: line.item.id,
-            productName: line.item.name,
-            unitPrice: line.item.price,
-            quantity: line.quantity,
-            notes: undefined,
-            subtotal: line.item.price * line.quantity,
-          } satisfies PosOrderItem)),
-          openedAt: order.createdAt.toISOString(),
-          updatedAt: order.createdAt.toISOString(),
-        } satisfies PosOrder;
-      })(),
-    ]),
-  );
+  for (const order of SAMPLE_ORDERS) {
+    const derivedStatus: PosOrder['status'] = order.status === 'pending'
+      ? 'open'
+      : order.status === 'preparing'
+        ? 'preparing'
+        : order.status === 'ready'
+          ? 'ready'
+          : 'served';
+
+    byId.set(order.id, {
+      id: order.id,
+      number: order.number,
+      tableId: order.tableId,
+      tableNumber: order.tableNumber,
+      accountLabel: 'Cuenta 1',
+      accountIndex: 1,
+      waiter: order.waiter,
+      guests: order.guests,
+      notes: order.notes,
+      status: derivedStatus,
+      billingStatus: derivedStatus === 'served' ? 'payable' : 'in_progress',
+      discountType: 'percent',
+      discountValue: 0,
+      discountAmount: 0,
+      paidAmount: 0,
+      balanceDue: 0,
+      flatFee: order.flatFee,
+      vatRate: order.vatRate,
+      servingFeeRate: order.servingFeeRate,
+      subtotal: order.items.reduce((sum, line) => sum + (line.item.price * line.quantity), 0),
+      vat: 0,
+      serving: order.items.reduce((sum, line) => sum + (line.item.price * line.quantity), 0) * order.servingFeeRate,
+      flatTotal: order.flatFee * order.guests,
+      total: 0,
+      items: order.items.map((line, index) => ({
+        id: `${order.id}-${index}`,
+        menuItemId: line.item.id,
+        productName: line.item.name,
+        unitPrice: line.item.price,
+        quantity: line.quantity,
+        notes: undefined,
+        subtotal: line.item.price * line.quantity,
+      } satisfies PosOrderItem)),
+      openedAt: order.createdAt.toISOString(),
+      updatedAt: order.createdAt.toISOString(),
+    });
+  }
 
   for (const order of byId.values()) {
     order.total = order.subtotal + order.vat + order.serving + order.flatTotal;
+    order.balanceDue = order.total;
   }
 
   return byId;
@@ -664,6 +671,17 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       setBackendMessage(null);
       return response.message;
     }, { successTitle: 'Estado de pedido actualizado', errorTitle: 'Error en pedido' }),
+    sendActiveOrderToKitchen: async (orderId) => runMutation(async () => {
+      const response = await sendOrderToKitchen(orderId);
+      setActiveOrder(response.order);
+      await loadTables();
+      await loadKitchenOrders();
+      if (response.order.tableId) {
+        await loadAccountsForTable(response.order.tableId);
+      }
+      setBackendMessage(null);
+      return response.message ?? 'Pedido enviado a cocina.';
+    }, { successTitle: 'Pedido enviado a cocina', errorTitle: 'Error al enviar a cocina' }),
     addItemToActiveOrder: async (menuItemId) => runMutation(async () => {
       if (!selectedTableId) {
         throw new Error('Selecciona primero una mesa desde el módulo Mesas para poder agregar productos.');
@@ -809,14 +827,14 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       setBackendMessage(null);
       return response.message ?? 'Descuento aplicado correctamente.';
     }, { successTitle: 'Descuento aplicado', errorTitle: 'Error al aplicar descuento' }),
-    settleActiveOrderPayment: async () => {
+    settleActiveOrderPayment: async (tenders) => {
       if (!activeOrder) {
         const result = { ok: false, message: 'No hay una cuenta activa para cobrar.' };
         notifyResult(result, { errorTitle: 'Error al registrar pago' });
         return result;
       }
 
-      if (activeOrder.status !== 'served') {
+      if (activeOrder.status !== 'served' || !['payable', 'partially_paid'].includes(activeOrder.billingStatus)) {
         const result = { ok: false, message: 'Solo puedes cobrar pedidos que ya estén marcados como entregados en mesa.' };
         notifyResult(result, { errorTitle: 'Cobro bloqueado' });
         return result;
@@ -824,7 +842,7 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
 
       setIsSyncing(true);
       try {
-        const response = await settleOrderPayment(activeOrder.id);
+        const response = await settleOrderPayment(activeOrder.id, tenders);
         await loadTables();
         await loadKitchenOrders();
         if (response.order.tableId) {

@@ -158,7 +158,7 @@ export async function fetchWaiterActiveOrders() {
   return request<WaiterOrdersResponseBody>('/waiter/orders/active', 'cargar los pedidos activos del mesero');
 }
 
-export async function createWaiterTableOrder(tableId: string, input: { guests?: number; notes?: string; items: Array<{ menuItemId: string; quantity: number; notes?: string }> }) {
+export async function createWaiterTableOrder(tableId: string, input: { guests?: number; notes?: string; sendToKitchen?: boolean; items: Array<{ menuItemId: string; quantity: number; notes?: string }> }) {
   return request<WaiterOrderResponseBody>(`/waiter/tables/${tableId}/orders`, 'crear o actualizar el pedido de la mesa', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -215,6 +215,12 @@ export async function sendWaiterOrderToKitchen(orderId: string) {
 
 export async function markWaiterOrderServed(orderId: string) {
   return request<WaiterOrderResponseBody>(`/waiter/orders/${orderId}/mark-served`, 'marcar el pedido como entregado en mesa', {
+    method: 'POST',
+  });
+}
+
+export async function markWaiterOrderPickedUp(orderId: string) {
+  return request<WaiterOrderResponseBody>(`/waiter/orders/${orderId}/pick-up`, 'marcar el pedido como retirado de cocina', {
     method: 'POST',
   });
 }

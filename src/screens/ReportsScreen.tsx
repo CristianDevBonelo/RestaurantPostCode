@@ -43,12 +43,12 @@ const TOP_ITEMS = [
 ];
 
 const CATEGORY_BREAKDOWN = [
-  { name: 'Pastas',   pct: 34, color: '#D4A843' },
-  { name: 'Pizzas',   pct: 22, color: '#42A5F5' },
-  { name: 'Sushi',    pct: 18, color: '#4CAF50' },
-  { name: 'Bebidas',  pct: 14, color: '#F44336' },
-  { name: 'Ensaladas', pct: 8,  color: '#9C27B0' },
-  { name: 'Postres', pct: 4,  color: '#FF9800' },
+  { name: 'Pastas',   pct: 34, color: 'var(--accent)' },
+  { name: 'Pizzas',   pct: 22, color: 'var(--info)' },
+  { name: 'Sushi',    pct: 18, color: 'var(--success)' },
+  { name: 'Bebidas',  pct: 14, color: 'var(--warning)' },
+  { name: 'Ensaladas', pct: 8,  color: 'var(--text-secondary)' },
+  { name: 'Postres',  pct: 4,  color: 'var(--text-muted)' },
 ];
 
 function BarChart({ data, valueKey = 'revenue' }: { data: typeof DAILY_DATA; valueKey?: string }) {
@@ -139,9 +139,9 @@ export default function ReportsScreen() {
               onClick={() => setPeriod(p)}
               className="px-3 py-1.5 rounded-[8px] text-[12px] font-medium capitalize border transition-all"
               style={{
-                background: period === p ? 'var(--accent)' : 'transparent',
-                color: period === p ? 'var(--accent-fg)' : 'var(--text-muted)',
-                borderColor: period === p ? 'transparent' : 'var(--border)',
+                background: period === p ? 'var(--accent-subtle)' : 'transparent',
+                color: period === p ? 'var(--accent)' : 'var(--text-muted)',
+                borderColor: period === p ? 'var(--accent-ring)' : 'var(--border)',
               }}
             >{p === 'today' ? 'Hoy' : p === 'week' ? 'Semana' : 'Mes'}</button>
           ))}

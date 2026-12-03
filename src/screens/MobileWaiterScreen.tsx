@@ -29,13 +29,14 @@ import { useNotifications } from '../notifications';
 import { clearStoredMobileApiBase, getStoredMobileApiBase, normalizeApiBase, probeApiBase, resolveApiBase, setStoredMobileApiBase, suggestLocalApiBase } from '../api-base';
 import { formatAlertAge, formatAlertLocation, getAlertVisualTone, primeMobileAudio, sortOperationalAlerts, triggerMobileAlertFeedback } from '../mobile-alerts';
 import { isVoiceSearchSupported, startVoiceSearch } from '../voice-search';
+import type { WaiterAlert } from '../waiter-api';
 
 function MobileAlertCard({
   alert,
   actionLabel,
   onAction,
 }: {
-  alert: { id: string; type: string; source: string; message: string; createdAt: string; tableName?: string; tableNumber?: number };
+  alert: WaiterAlert;
   actionLabel?: string;
   onAction?: () => void;
 }) {
@@ -80,11 +81,21 @@ function readQrParams() {
   };
 }
 
-function PhoneFrame({ children }: { children: React.ReactNode }) {
+function PhoneFrame({ children, responsive = false }: { children: React.ReactNode; responsive?: boolean }) {
   if (Capacitor.isNativePlatform()) {
     return (
       <div className="min-h-screen w-full overflow-hidden" style={{ background: 'var(--bg-base)' }}>
         <div className="flex min-h-screen w-full flex-col overflow-hidden">
+          {children}
+        </div>
+      </div>
+    );
+  }
+
+  if (responsive) {
+    return (
+      <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden" style={{ background: 'var(--bg-base)' }}>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden" style={{ paddingBottom: 80 }}>
           {children}
         </div>
       </div>
@@ -308,12 +319,12 @@ function PublicQrScreen() {
                               <IconMinus size={10} />
                             </button>
                             <span className="w-4 text-center text-[12px] font-bold" style={{ fontFamily: 'var(--font-mono)' }}>{inCart.quantity}</span>
-                            <button onClick={() => addToCart(item.id)} className="flex h-6 w-6 items-center justify-center rounded-md" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                            <button onClick={() => addToCart(item.id)} className="flex h-6 w-6 items-center justify-center rounded-[7px] border" style={{ background: 'var(--accent-subtle)', borderColor: 'var(--accent-ring)', color: 'var(--accent)' }}>
                               <IconPlus size={10} />
                             </button>
                           </div>
                         ) : (
-                          <button onClick={() => addToCart(item.id)} className="flex h-7 w-7 items-center justify-center rounded-lg" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                          <button onClick={() => addToCart(item.id)} className="flex h-7 w-7 items-center justify-center rounded-[9px] border" style={{ background: 'var(--accent-subtle)', borderColor: 'var(--accent-ring)', color: 'var(--accent)' }}>
                             <IconPlus size={13} />
                           </button>
                         )
@@ -336,7 +347,13 @@ function PublicQrScreen() {
                       <p className="text-[12px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Cuenta activa</p>
                       <p className="mt-1 text-[16px] font-semibold" style={{ color: 'var(--text-primary)' }}>{currentAccount ? `Pedido #${currentAccount.number}` : 'Sin cuenta abierta'}</p>
                     </div>
-                    {currentAccount && <Badge variant={currentAccount.billingStatus === 'payable' ? 'warning' : 'info'}>{currentAccount.billingStatus === 'payable' ? 'Por cobrar' : 'En curso'}</Badge>}
+                    {currentAccount && (
+                      <Badge variant={['payable', 'partially_paid'].includes(currentAccount.billingStatus) ? 'warning' : 'info'}>
+                        {currentAccount.billingStatus === 'partially_paid'
+                          ? `Abonado · saldo ${formatCurrency(currentAccount.balanceDue)}`
+                          : currentAccount.billingStatus === 'payable' ? 'Por cobrar' : 'En curso'}
+                      </Badge>
+                    )}
                   </div>
                   {currentAccount ? (
                     <>
@@ -550,9 +567,9 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
               onClick={() => setCategory(cat.id as Category)}
               className="flex-shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all"
               style={{
-                background: category === cat.id ? 'var(--accent)' : 'transparent',
-                color: category === cat.id ? 'var(--accent-fg)' : 'var(--text-muted)',
-                borderColor: category === cat.id ? 'transparent' : 'var(--border)',
+                background: category === cat.id ? 'var(--accent-subtle)' : 'transparent',
+                color: category === cat.id ? 'var(--accent)' : 'var(--text-muted)',
+                borderColor: category === cat.id ? 'var(--accent-ring)' : 'var(--border)',
               }}
             >
               <span style={{ fontSize: 12 }}>{cat.emoji}</span>
@@ -588,12 +605,12 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
                       <IconMinus size={10} />
                     </button>
                     <span className="text-[12px] font-bold w-4 text-center" style={{ fontFamily: 'var(--font-mono)' }}>{inCart.quantity}</span>
-                    <button onClick={() => addToCart(item.id)} className="w-6 h-6 rounded-md flex items-center justify-center" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                    <button onClick={() => addToCart(item.id)} className="flex h-6 w-6 items-center justify-center rounded-[7px] border" style={{ background: 'var(--accent-subtle)', borderColor: 'var(--accent-ring)', color: 'var(--accent)' }}>
                       <IconPlus size={10} />
                     </button>
                   </div>
                 ) : (
-                  <button onClick={() => addToCart(item.id)} className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                  <button onClick={() => addToCart(item.id)} className="flex h-7 w-7 items-center justify-center rounded-[9px] border" style={{ background: 'var(--accent-subtle)', borderColor: 'var(--accent-ring)', color: 'var(--accent)' }}>
                     <IconPlus size={13} />
                   </button>
                 )}
@@ -606,8 +623,8 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
       {count > 0 && (
         <button
           onClick={() => setCartOpen(true)}
-          className="absolute bottom-3 left-3 right-3 flex items-center justify-between px-4 py-3 rounded-[14px] text-[14px] font-bold"
-          style={{ background: 'var(--accent)', color: 'var(--accent-fg)', boxShadow: 'var(--shadow-lg)' }}
+          className="absolute bottom-3 left-3 right-3 flex items-center justify-between rounded-[11px] border px-4 py-3 text-[14px] font-semibold"
+          style={{ background: 'var(--accent-subtle)', borderColor: 'var(--accent-ring)', color: 'var(--accent)', boxShadow: 'var(--shadow-sm)' }}
         >
           <span className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold" style={{ background: 'rgba(0,0,0,0.2)' }}>{count}</span>
           <span>Ver pedido</span>
@@ -641,7 +658,7 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
                       <IconMinus size={10} />
                     </button>
                     <span className="text-[12px] font-bold w-5 text-center" style={{ fontFamily: 'var(--font-mono)' }}>{quantity}</span>
-                    <button onClick={() => addToCart(item.id)} className="w-6 h-6 rounded-md flex items-center justify-center" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                    <button onClick={() => addToCart(item.id)} className="flex h-6 w-6 items-center justify-center rounded-[7px] border" style={{ background: 'var(--accent-subtle)', borderColor: 'var(--accent-ring)', color: 'var(--accent)' }}>
                       <IconPlus size={10} />
                     </button>
                   </div>
@@ -679,8 +696,8 @@ function MobileMenuTab({ cart, setCart }: { cart: CartItem[]; setCart: React.Dis
               <button
                 onClick={() => { void submitOrder(); }}
                 disabled={isSyncing || !selectedTableId}
-                className="w-full py-3 rounded-[12px] font-bold text-[14px] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+                className="flex w-full items-center justify-center gap-2 rounded-[11px] border py-3 text-[14px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                style={{ background: 'var(--accent-subtle)', borderColor: 'var(--accent-ring)', color: 'var(--accent)' }}
               >
                 <IconCheck size={16} /> Enviar a cocina
               </button>
@@ -850,7 +867,7 @@ function MobileTablesTab() {
                       ))}
                     </div>
                   )}
-                  <Button fullWidth disabled={isSyncing || !detail.activeOrder} onClick={() => { void handleRequestBilling(); }}>
+                  <Button fullWidth disabled={isSyncing || detail.activeOrder?.status !== 'served'} onClick={() => { void handleRequestBilling(); }}>
                     Solicitar cobro
                   </Button>
                 </div>
@@ -864,7 +881,7 @@ function MobileTablesTab() {
 }
 
 function MobileOrdersTab() {
-  const { activeOrders, alerts, backendMessage, isSyncing, splitOrder, getKitchenStatus, sendToKitchen, markOrderServed, createAdditionalAccount, activateAccount, markAlertRead } = useWaiter();
+  const { activeOrders, alerts, backendMessage, isSyncing, splitOrder, getKitchenStatus, sendToKitchen, markOrderPickedUp, markOrderServed, createAdditionalAccount, activateAccount, markAlertRead } = useWaiter();
   const [selectedOrder, setSelectedOrder] = useState<PosOrder | null>(null);
   const [selectedLineId, setSelectedLineId] = useState('');
   const [splitQuantity, setSplitQuantity] = useState('1');
@@ -891,7 +908,7 @@ function MobileOrdersTab() {
   const activeAccounts = selectedOrder ? activeOrders.filter((order) => order.tableId === selectedOrder.tableId) : [];
   const selectedLine = selectedOrder?.items.find((item) => item.id === selectedLineId);
   const sortedAlerts = useMemo(() => sortOperationalAlerts(alerts), [alerts]);
-  const readyOrders = useMemo(() => activeOrders.filter((order) => order.status === 'ready'), [activeOrders]);
+  const deliveryOrders = useMemo(() => activeOrders.filter((order) => order.status === 'ready' || order.status === 'picked_up'), [activeOrders]);
 
   useEffect(() => {
     if (!selectedOrder) {
@@ -939,6 +956,11 @@ function MobileOrdersTab() {
     setLocalMessage(result.message);
   };
 
+  const handleMarkPickedUp = async (orderId: string) => {
+    const result = await markOrderPickedUp(orderId);
+    setLocalMessage(result.message);
+  };
+
   const handleCreateAccount = async (orderId: string) => {
     const result = await createAdditionalAccount(orderId);
     setLocalMessage(result.message);
@@ -970,19 +992,19 @@ function MobileOrdersTab() {
       </div>
 
       <div className="p-4 space-y-3">
-        {readyOrders.length > 0 && (
+        {deliveryOrders.length > 0 && (
           <Card>
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <IconBell size={16} />
-                  <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Listos para entregar</p>
+                  <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>Pedidos para entregar</p>
                 </div>
-                <Badge variant="success" size="sm">{readyOrders.length}</Badge>
+                <Badge variant="success" size="sm">{deliveryOrders.length}</Badge>
               </div>
-              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Cocina ya terminó estos pedidos. El mesero debe confirmar entrega en mesa para habilitar cobro en caja.</p>
+              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Retira el pedido de cocina y confirma cuando lo entregues en la mesa. Caja recibirá el aviso al confirmar la entrega.</p>
               <div className="space-y-2">
-                {readyOrders.map((order) => (
+                {deliveryOrders.map((order) => (
                   <div key={order.id} className="rounded-[10px] border px-3 py-3" style={{ borderColor: 'var(--success)', background: 'var(--success-bg)' }}>
                     <div className="flex items-start justify-between gap-3">
                       <div>
@@ -990,12 +1012,16 @@ function MobileOrdersTab() {
                         <p className="mt-1 text-[10px]" style={{ color: 'var(--text-secondary)' }}>Mesa {order.tableNumber ?? '-'} · {order.items.length} ítems · {order.guests} comensales</p>
                         <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>Asignado a: {order.waiter}</p>
                       </div>
-                      <Button size="xs" variant="secondary" disabled={isSyncing} onClick={() => { void handleMarkServed(order.id); }}>
-                        Marcar entregado
+                      <Button size="xs" variant="secondary" disabled={isSyncing} onClick={() => {
+                        void (order.status === 'ready' ? handleMarkPickedUp(order.id) : handleMarkServed(order.id));
+                      }}>
+                        {order.status === 'ready' ? 'Retirar de cocina' : 'Entregar en mesa'}
                       </Button>
                     </div>
                     <div className="mt-2 flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--success)' }}>Entrega inmediata</span>
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--success)' }}>
+                        {order.status === 'ready' ? 'Listo en cocina' : 'Retirado de cocina'}
+                      </span>
                       <button onClick={() => setSelectedOrder(order)} className="text-[10px] font-semibold" style={{ color: 'var(--accent)' }}>
                         Ver detalle
                       </button>
@@ -1037,9 +1063,9 @@ function MobileOrdersTab() {
                 <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>Mesero asignado: {order.waiter}</p>
               </div>
               <span className="px-2 py-1 rounded-full text-[11px] font-semibold" style={{
-                background: order.status === 'ready' ? 'var(--success-bg)' : order.status === 'preparing' ? 'var(--warning-bg)' : order.status === 'open' ? 'var(--accent-subtle)' : 'var(--bg-surface)',
-                color: order.status === 'ready' ? 'var(--success)' : order.status === 'preparing' ? 'var(--warning)' : order.status === 'open' ? 'var(--accent)' : 'var(--text-muted)',
-              }}>{order.status === 'open' ? 'Abierto' : order.status === 'preparing' ? 'Preparando' : order.status === 'ready' ? 'Listo' : 'Entregado'}</span>
+              background: order.status === 'ready' || order.status === 'picked_up' ? 'var(--success-bg)' : order.status === 'preparing' ? 'var(--warning-bg)' : order.status === 'open' ? 'var(--accent-subtle)' : 'var(--bg-surface)',
+              color: order.status === 'ready' || order.status === 'picked_up' ? 'var(--success)' : order.status === 'preparing' ? 'var(--warning)' : order.status === 'open' ? 'var(--accent)' : 'var(--text-muted)',
+              }}>{order.status === 'open' ? 'Abierto' : order.status === 'preparing' ? 'Preparando' : order.status === 'ready' ? 'Listo' : order.status === 'picked_up' ? 'Retirado' : 'Entregado'}</span>
             </div>
             <div className="flex justify-between items-center mt-2.5">
               <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{order.guests} comensales</span>
@@ -1082,8 +1108,17 @@ function MobileOrdersTab() {
                     </div>
                   </div>
                   <div className="grid gap-2">
-                    <Button fullWidth onClick={() => { void handleSendToKitchen(selectedOrder.id); }} disabled={isSyncing}>Enviar / reenviar a cocina</Button>
+                    {selectedOrder.status === 'open' && (
+                      <Button fullWidth onClick={() => { void handleSendToKitchen(selectedOrder.id); }} disabled={isSyncing || selectedOrder.items.length === 0}>
+                        {selectedOrder.kitchenSentAt ? 'Reenviar a cocina' : 'Enviar a cocina'}
+                      </Button>
+                    )}
                     {selectedOrder.status === 'ready' && (
+                      <Button fullWidth variant="secondary" onClick={() => { void handleMarkPickedUp(selectedOrder.id); }} disabled={isSyncing}>
+                        Retirar de cocina
+                      </Button>
+                    )}
+                    {selectedOrder.status === 'picked_up' && (
                       <Button fullWidth variant="secondary" onClick={() => { void handleMarkServed(selectedOrder.id); }} disabled={isSyncing}>
                         Marcar entregado en mesa
                       </Button>
@@ -1294,7 +1329,7 @@ export default function MobileWaiterScreen({ publicAccess = false }: { publicAcc
   ] as const;
 
   return (
-    <PhoneFrame>
+    <PhoneFrame responsive>
       <div className="flex-1 overflow-hidden flex flex-col">
         {tab === 'menu' && <MobileMenuTab cart={cart} setCart={setCart} />}
         {tab === 'tables' && <MobileTablesTab />}
@@ -1311,7 +1346,7 @@ export default function MobileWaiterScreen({ publicAccess = false }: { publicAcc
                 {tabItem.id === 'menu' && cartCount > 0 && (
                   <span className="absolute -top-1 -right-2 w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold" style={{ background: 'var(--error)', color: '#fff' }}>{cartCount}</span>
                 )}
-                {tabItem.badge && tabItem.badge > 0 && tabItem.id !== 'menu' && (
+                {'badge' in tabItem && tabItem.badge > 0 && (
                   <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center text-[8px] font-bold" style={{ background: 'var(--warning)', color: '#fff' }}>{tabItem.badge}</span>
                 )}
                 {tabItem.icon}

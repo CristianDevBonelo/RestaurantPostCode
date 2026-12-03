@@ -1,10 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { activateSystem, createLocalRole, createLocalUser, fetchLocalSession, loginLocalSession, logoutLocalSession, updateLocalSessionProfile, updateLocalUser } from './auth-api';
+import { createLocalRole, createLocalUser, fetchLocalSession, loginLocalSession, logoutLocalSession, updateLocalSessionProfile, updateLocalUser } from './auth-api';
 import { useNotifications } from './notifications';
-import type { ActivationStatus, LocalRole, LocalSession, LocalUser, OperationalActor, PermissionKey } from './types';
+import type { LocalRole, LocalSession, LocalUser, OperationalActor, PermissionKey } from './types';
 
 interface AuthContextValue {
-  activation: ActivationStatus;
   session: LocalSession | null;
   users: LocalUser[];
   roles: LocalRole[];
@@ -12,7 +11,6 @@ interface AuthContextValue {
   isLoading: boolean;
   isSigningIn: boolean;
   backendMessage: string | null;
-  activate: (input: { activationCode: string }) => Promise<{ ok: boolean; message: string }>;
   signIn: (input: { userId: string; pin: string }) => Promise<{ ok: boolean; message: string }>;
   signOut: () => Promise<{ ok: boolean; message: string }>;
   createRole: (input: { name: string; actor: OperationalActor; permissions: PermissionKey[] }) => Promise<{ ok: boolean; message: string }>;
@@ -26,7 +24,6 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { notifyResult } = useNotifications();
-  const [activation, setActivation] = useState<ActivationStatus>({ activated: false });
   const [session, setSession] = useState<LocalSession | null>(null);
   const [users, setUsers] = useState<LocalUser[]>([]);
   const [roles, setRoles] = useState<LocalRole[]>([]);
@@ -43,7 +40,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (cancelled) {
           return;
         }
-        setActivation(payload.activation);
         setSession(payload.session);
         setUsers(payload.users);
         setRoles(payload.roles);
@@ -71,7 +67,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const activePermissions = session ? (roles.find((role) => role.id === session.user.roleId)?.permissions ?? []) : [];
 
   const value = useMemo<AuthContextValue>(() => ({
-    activation,
     session,
     users,
     roles,
@@ -79,33 +74,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isLoading,
     isSigningIn,
     backendMessage,
-    activate: async ({ activationCode }) => {
-      setIsSigningIn(true);
-      try {
-        const payload = await activateSystem({ activationCode });
-        setActivation(payload.activation);
-        setSession(payload.session);
-        setUsers(payload.users);
-        setRoles(payload.roles);
-        setBackendMessage(null);
-        const result = { ok: true, message: payload.message ?? 'Sistema activado.' };
-        notifyResult(result, { successTitle: 'Sistema activado' });
-        return result;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'No se pudo activar el sistema local.';
-        setBackendMessage(message);
-        const result = { ok: false, message };
-        notifyResult(result, { errorTitle: 'Error de activación' });
-        return result;
-      } finally {
-        setIsSigningIn(false);
-      }
-    },
     signIn: async ({ userId, pin }) => {
       setIsSigningIn(true);
       try {
         const payload = await loginLocalSession({ userId, pin });
-        setActivation(payload.activation);
         setSession(payload.session);
         setUsers(payload.users);
         setRoles(payload.roles);
@@ -126,7 +98,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signOut: async () => {
       try {
         const payload = await logoutLocalSession();
-        setActivation(payload.activation);
         setSession(payload.session);
         setUsers(payload.users);
         setRoles(payload.roles);
@@ -145,7 +116,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     createRole: async (input) => {
       try {
         const payload = await createLocalRole(input);
-        setActivation(payload.activation);
         setSession(payload.session);
         setUsers(payload.users);
         setRoles(payload.roles);
@@ -164,7 +134,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     createUser: async (input) => {
       try {
         const payload = await createLocalUser(input);
-        setActivation(payload.activation);
         setSession(payload.session);
         setUsers(payload.users);
         setRoles(payload.roles);
@@ -183,7 +152,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     updateUser: async (userId, input) => {
       try {
         const payload = await updateLocalUser(userId, input);
-        setActivation(payload.activation);
         setSession(payload.session);
         setUsers(payload.users);
         setRoles(payload.roles);
@@ -202,7 +170,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     updateProfile: async (input) => {
       try {
         const payload = await updateLocalSessionProfile(input);
-        setActivation(payload.activation);
         setSession(payload.session);
         setUsers(payload.users);
         setRoles(payload.roles);
@@ -219,7 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     },
     can: (permission) => activePermissions.includes(permission),
-  }), [activation, activePermissions, actor, backendMessage, isLoading, isSigningIn, roles, session, users]);
+  }), [activePermissions, actor, backendMessage, isLoading, isSigningIn, roles, session, users]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

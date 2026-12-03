@@ -1,13 +1,15 @@
 import { useEffect, useState, useMemo } from 'react';
-import type { Category, MenuItem, PosOrder, Table } from '../types';
+import type { CashSession, Category, MenuItem, PaymentMethod, PaymentTender, PosOrder, Table } from '../types';
 import { MENU_TABS } from '../data';
 import { IconSearch, IconPlus, IconMinus, IconQR, IconBell, IconUsers, IconPercent, IconX, IconChevronRight, IconMic } from '../components/Icons';
-import { Button, Badge, Avatar, Input, Modal } from '../components/ui';
+import { Button, Badge, Avatar, Input, Modal, Select } from '../components/ui';
 import { formatCurrency } from '../currency';
 import { useAuth } from '../auth';
 import { useMenu } from '../menu';
 import { useOperationalSettings } from '../operational-settings';
 import { useOperations } from '../operations';
+import { closeCashSession, fetchCurrentCashSession, openCashSession, subscribeToOperationsEvents } from '../operations-api';
+import { getTerminalId } from '../terminal-id';
 import { isVoiceSearchSupported, startVoiceSearch } from '../voice-search';
 
 function printReceipt(order: PosOrder, settings: { restaurantName: string; currencyCode: string }, table: Table | null) {
@@ -140,13 +142,32 @@ function ProductCard({ item, onAdd }: { item: MenuItem; onAdd: () => void }) {
       </div>
       <button
         onClick={onAdd}
-        className="absolute bottom-3 right-3 h-10 w-10 rounded-xl flex items-center justify-center transition-all duration-150 hover:brightness-110 active:scale-95 touch-manipulation"
-        style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+        className="absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-[11px] border transition-all duration-150 hover:brightness-110 touch-manipulation"
+        style={{ background: 'var(--accent-subtle)', borderColor: 'var(--accent-ring)', color: 'var(--accent)' }}
       >
         <IconPlus size={14} />
       </button>
     </div>
   );
+}
+
+function getOrderQueuePresentation(order: PosOrder) {
+  if (order.status === 'open') {
+    return { label: 'Abierto', variant: 'warning' as const };
+  }
+  if (order.status === 'preparing') {
+    return { label: 'Preparando', variant: 'info' as const };
+  }
+  if (order.status === 'ready') {
+    return { label: 'Listo', variant: 'success' as const };
+  }
+  if (order.status === 'picked_up') {
+    return { label: 'Retirado por mesero', variant: 'info' as const };
+  }
+  return {
+    label: order.billingStatus === 'partially_paid' ? 'Abonado · por cobrar' : 'Por cobrar',
+    variant: 'accent' as const,
+  };
 }
 
 interface OrderPanelProps {
@@ -177,24 +198,144 @@ interface OrderPanelProps {
   isCreatingAccount: boolean;
   onApplyDiscount: (input: { discountCode?: string; discountType: 'percent' | 'fixed'; discountValue: number }) => void;
   isApplyingDiscount: boolean;
-  onSettlePayment: () => void;
+  onSettlePayment: (tenders: PaymentTender[]) => Promise<boolean>;
   isSettlingPayment: boolean;
+  onSendToKitchen: () => void;
+  isSendingToKitchen: boolean;
+  cashSession: CashSession | null;
+  cashSessionReady: boolean;
+  cashSessionError: string;
+  cashSessionNotice: string;
+  openingAmount: string;
+  onOpeningAmountChange: (value: string) => void;
+  onOpenCashSession: () => void;
+  isOpeningCash: boolean;
+  onRequestCloseCashSession: () => void;
+  onRefreshCashSession: () => void;
   canEditOrder: boolean;
   canApplyDiscount: boolean;
   canSplitAccount: boolean;
   canSettlePayment: boolean;
   operationalStatusLabel: string;
   isSettlementEnabled: boolean;
+  balanceDue: number;
+  cashSessionOpen: boolean;
+  kitchenSentAt?: string;
+  hasItems: boolean;
   layout?: 'side' | 'billing';
 }
 
-function OrderPanel({ accounts, activeAccountId, onSelectAccount, items, guests, onSetGuests, onQtyChange, onRemove, onCloseOrder, orderNum, waiter, subtotal, vat, serving, flatTotal, total, vatLabel, servingLabel, billingStatusLabel, discountAmount, discountSummary, canCloseOrder, isClosingOrder, onCreateNewAccount, isCreatingAccount, onApplyDiscount, isApplyingDiscount, onSettlePayment, isSettlingPayment, canEditOrder, canApplyDiscount, canSplitAccount, canSettlePayment, operationalStatusLabel, isSettlementEnabled, layout = 'side' }: OrderPanelProps) {
+interface PaymentDraft {
+  id: string;
+  method: PaymentMethod;
+  amountApplied: string;
+  amountReceived: string;
+  confirmed: boolean;
+}
+
+function createPaymentKey() {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
+  { value: 'cash', label: 'Efectivo' },
+  { value: 'bank_transfer', label: 'Transferencia' },
+  { value: 'card_terminal', label: 'Tarjeta · datáfono' },
+];
+
+function OrderPanel({ accounts, activeAccountId, onSelectAccount, items, guests, onSetGuests, onQtyChange, onRemove, onCloseOrder, orderNum, waiter, subtotal, vat, serving, flatTotal, total, vatLabel, servingLabel, billingStatusLabel, discountAmount, discountSummary, canCloseOrder, isClosingOrder, onCreateNewAccount, isCreatingAccount, onApplyDiscount, isApplyingDiscount, onSettlePayment, isSettlingPayment, onSendToKitchen, isSendingToKitchen, cashSession, cashSessionReady, cashSessionError, cashSessionNotice, openingAmount, onOpeningAmountChange, onOpenCashSession, isOpeningCash, onRequestCloseCashSession, onRefreshCashSession, canEditOrder, canApplyDiscount, canSplitAccount, canSettlePayment, operationalStatusLabel, isSettlementEnabled, balanceDue, cashSessionOpen, kitchenSentAt, hasItems, layout = 'side' }: OrderPanelProps) {
   const isBillingLayout = layout === 'billing';
 
   const [discountOpen, setDiscountOpen] = useState(false);
   const [discountCode, setDiscountCode] = useState('');
   const [discountMode, setDiscountMode] = useState<'percent' | 'fixed'>('percent');
   const [discountValue, setDiscountValue] = useState('0');
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentDrafts, setPaymentDrafts] = useState<PaymentDraft[]>([]);
+  const [paymentFormError, setPaymentFormError] = useState('');
+  const appliedAmount = paymentDrafts.reduce((sum, tender) => sum + (Number(tender.amountApplied) || 0), 0);
+
+  const openPayment = () => {
+    const defaultAmount = String(Math.max(0, Math.round(balanceDue)));
+    setPaymentDrafts([{
+      id: createPaymentKey(),
+      method: 'cash',
+      amountApplied: defaultAmount,
+      amountReceived: defaultAmount,
+      confirmed: false,
+    }]);
+    setPaymentFormError('');
+    setPaymentOpen(true);
+  };
+
+  const updatePaymentDraft = (id: string, updates: Partial<PaymentDraft>) => {
+    setPaymentDrafts((drafts) => drafts.map((draft) => {
+      if (draft.id !== id) {
+        return draft;
+      }
+
+      const next = { ...draft, ...updates, id: createPaymentKey() };
+      if (updates.method && updates.method !== draft.method) {
+        next.amountReceived = next.amountApplied;
+        next.confirmed = false;
+      } else if (updates.amountApplied !== undefined && draft.method !== 'cash') {
+        next.amountReceived = updates.amountApplied;
+      }
+      return next;
+    }));
+  };
+
+  const addPaymentMethod = () => {
+    const usedMethods = new Set(paymentDrafts.map((draft) => draft.method));
+    const nextMethod = PAYMENT_METHODS.find((method) => !usedMethods.has(method.value));
+    if (!nextMethod || paymentDrafts.length >= PAYMENT_METHODS.length) {
+      return;
+    }
+
+    const remaining = Math.max(0, Math.round(balanceDue - appliedAmount));
+    const id = createPaymentKey();
+    setPaymentDrafts((drafts) => [...drafts, {
+      id,
+      method: nextMethod.value,
+      amountApplied: String(remaining),
+      amountReceived: String(remaining),
+      confirmed: false,
+    }]);
+  };
+
+  const submitPayment = async () => {
+    try {
+      const tenders: PaymentTender[] = paymentDrafts.map((draft) => {
+      const amountAppliedCop = Number(draft.amountApplied);
+      if (!Number.isSafeInteger(amountAppliedCop) || amountAppliedCop <= 0) {
+        throw new Error('Cada medio de pago debe tener un valor entero positivo en COP.');
+      }
+      if (draft.method === 'cash') {
+        const amountReceivedCop = Number(draft.amountReceived);
+        if (!Number.isSafeInteger(amountReceivedCop) || amountReceivedCop < amountAppliedCop) {
+          throw new Error('El efectivo recibido debe ser un valor entero igual o mayor al aplicado.');
+        }
+        return { method: draft.method, amountAppliedCop, amountReceivedCop, idempotencyKey: draft.id };
+      }
+      if (!draft.confirmed) {
+        throw new Error('Confirma que cada pago con transferencia o datáfono fue recibido.');
+      }
+      return { method: draft.method, amountAppliedCop, confirmed: true, idempotencyKey: draft.id };
+      });
+
+      if (tenders.reduce((sum, tender) => sum + tender.amountAppliedCop, 0) > balanceDue) {
+        throw new Error('La suma de los medios de pago no puede superar el saldo pendiente.');
+      }
+
+      setPaymentFormError('');
+      if (await onSettlePayment(tenders)) {
+        setPaymentOpen(false);
+        setPaymentDrafts([]);
+      }
+    } catch (error) {
+      setPaymentFormError(error instanceof Error ? error.message : 'No se pudo validar el pago.');
+    }
+  };
 
   useEffect(() => {
     if (!discountOpen) {
@@ -228,9 +369,9 @@ function OrderPanel({ accounts, activeAccountId, onSelectAccount, items, guests,
                 onClick={() => onSelectAccount(account.id)}
                 className="px-3 py-1.5 rounded-full text-[11px] font-semibold border whitespace-nowrap transition-all"
                 style={{
-                  background: activeAccountId === account.id ? 'var(--accent)' : 'transparent',
-                  color: activeAccountId === account.id ? 'var(--accent-fg)' : 'var(--text-secondary)',
-                  borderColor: activeAccountId === account.id ? 'transparent' : 'var(--border)',
+                  background: activeAccountId === account.id ? 'var(--accent-subtle)' : 'transparent',
+                  color: activeAccountId === account.id ? 'var(--accent)' : 'var(--text-secondary)',
+                  borderColor: activeAccountId === account.id ? 'var(--accent-ring)' : 'var(--border)',
                 }}
               >
                 {account.accountLabel}
@@ -347,6 +488,55 @@ function OrderPanel({ accounts, activeAccountId, onSelectAccount, items, guests,
 
       {/* Actions */}
       <div className="flex-shrink-0 border-t px-4 pb-4 pt-3 space-y-2" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+        {canSettlePayment && (
+          <div className="rounded-[12px] border px-3 py-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>Caja principal</p>
+                <p className="mt-1 text-[12px] font-semibold" role="status" style={{ color: cashSessionError ? 'var(--error)' : cashSessionOpen ? 'var(--success)' : 'var(--text-secondary)' }}>
+                  {!cashSessionReady ? 'Consultando sesión...' : cashSessionError ? 'Estado no disponible' : cashSessionOpen ? 'Abierta' : 'Cerrada'}
+                </p>
+              </div>
+              {cashSessionOpen ? (
+                <Button variant="secondary" onClick={onRequestCloseCashSession}>Cerrar caja</Button>
+              ) : cashSessionError ? (
+                <Button variant="secondary" onClick={onRefreshCashSession}>Actualizar</Button>
+              ) : (
+                <Button variant="primary" onClick={onOpenCashSession} loading={isOpeningCash} disabled={isOpeningCash || !cashSessionReady}>
+                  Abrir caja
+                </Button>
+              )}
+            </div>
+            {cashSessionOpen && cashSession && (
+              <p className="mt-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Efectivo esperado: {formatCurrency(cashSession.expectedAmountCop)}
+              </p>
+            )}
+            {cashSessionError && (
+              <p className="mt-2 text-[11px]" role="alert" style={{ color: 'var(--error)' }}>{cashSessionError}</p>
+            )}
+            {!cashSessionOpen && cashSessionReady && (
+              <div className="mt-2 space-y-2">
+                {!cashSessionError && (
+                  <Input
+                    label="Saldo inicial (COP)"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={openingAmount}
+                    onChange={(event) => onOpeningAmountChange(event.target.value)}
+                  />
+                )}
+              </div>
+            )}
+            {cashSessionNotice && <p className="mt-2 text-[11px]" role="status" style={{ color: 'var(--success)' }}>{cashSessionNotice}</p>}
+          </div>
+        )}
+        {canEditOrder && operationalStatusLabel === 'Abierto' && hasItems && (
+          <Button variant="secondary" fullWidth onClick={onSendToKitchen} loading={isSendingToKitchen}>
+            {kitchenSentAt ? 'Reenviar comanda a cocina' : 'Enviar comanda a cocina'}
+          </Button>
+        )}
         <button
           onClick={() => setDiscountOpen(true)}
           disabled={!canApplyDiscount}
@@ -364,15 +554,129 @@ function OrderPanel({ accounts, activeAccountId, onSelectAccount, items, guests,
             style={{ background: 'transparent', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}>
             {isCreatingAccount ? 'Creando...' : 'Nueva cuenta'}
           </button>
-          <button className="min-h-[48px] px-3 py-2 rounded-[12px] text-[13px] font-semibold hover:brightness-110 transition-all"
-            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+          <button className="min-h-[48px] rounded-[11px] border px-3 py-2 text-[13px] font-semibold transition-all hover:brightness-110"
+            style={{ background: 'var(--accent-subtle)', borderColor: 'var(--accent-ring)', color: 'var(--accent)' }}>
             Cuenta actual
           </button>
         </div>
-        <Button variant="primary" fullWidth onClick={onSettlePayment} loading={isSettlingPayment} disabled={!isSettlementEnabled || !canSettlePayment}>
+        <Button variant="primary" fullWidth onClick={openPayment} disabled={!isSettlementEnabled || !canSettlePayment || !cashSessionOpen}>
           Cobrar cuenta
         </Button>
+        {isSettlementEnabled && canSettlePayment && !cashSessionOpen && (
+          <p className="text-center text-[11px]" role="status" style={{ color: 'var(--warning)' }}>
+            Abre la caja principal para habilitar el cobro.
+          </p>
+        )}
       </div>
+
+      <Modal open={paymentOpen} onClose={() => setPaymentOpen(false)} title="Registrar pago" width={520}>
+        <div className="space-y-4 p-5">
+          <div className="rounded-[12px] border px-3 py-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>Saldo pendiente</span>
+              <strong className="text-[16px]" style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>{formatCurrency(balanceDue)}</strong>
+            </div>
+            <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>Puedes combinar medios o registrar un abono. La mesa solo se libera cuando el saldo llegue a cero.</p>
+          </div>
+
+          <div className="space-y-3">
+            {paymentDrafts.map((draft) => {
+              const usedByOthers = new Set(paymentDrafts.filter((entry) => entry.id !== draft.id).map((entry) => entry.method));
+              const options = PAYMENT_METHODS.filter((method) => !usedByOthers.has(method.value));
+              const applied = Number(draft.amountApplied) || 0;
+              const received = Number(draft.amountReceived) || 0;
+              return (
+                <div key={draft.id} className="space-y-3 rounded-[14px] border p-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+                  <Select
+                    options={options}
+                    value={draft.method}
+                    onChange={(method) => {
+                      const validMethod = PAYMENT_METHODS.find((option) => option.value === method)?.value;
+                      if (validMethod) {
+                        updatePaymentDraft(draft.id, { method: validMethod });
+                      }
+                    }}
+                    label="Medio de pago"
+                  />
+                  <Input
+                    label="Valor aplicado (COP)"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={draft.amountApplied}
+                    onChange={(event) => updatePaymentDraft(draft.id, { amountApplied: event.target.value })}
+                  />
+                  {draft.method === 'cash' ? (
+                    <div className="space-y-2">
+                      <Input
+                        label="Efectivo recibido (COP)"
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={draft.amountReceived}
+                        onChange={(event) => updatePaymentDraft(draft.id, { amountReceived: event.target.value })}
+                      />
+                      <p className="text-right text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        Cambio: {formatCurrency(Math.max(0, received - applied))}
+                      </p>
+                    </div>
+                  ) : (
+                    <label className="flex items-start gap-2 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      <input
+                        type="checkbox"
+                        checked={draft.confirmed}
+                        onChange={(event) => updatePaymentDraft(draft.id, { confirmed: event.target.checked })}
+                        className="mt-0.5 accent-[var(--accent)]"
+                      />
+                      Confirmo que el pago fue recibido en el datáfono o en la cuenta bancaria.
+                    </label>
+                  )}
+                  {paymentDrafts.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentDrafts((drafts) => drafts.filter((entry) => entry.id !== draft.id))}
+                      className="text-[11px] font-semibold"
+                      style={{ color: 'var(--error)' }}
+                    >
+                      Quitar medio
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {paymentDrafts.length < PAYMENT_METHODS.length && (
+            <Button variant="secondary" fullWidth onClick={addPaymentMethod}>
+              Agregar otro medio
+            </Button>
+          )}
+
+          <div className="rounded-[12px] border px-3 py-3" style={{ borderColor: appliedAmount > balanceDue ? 'var(--error)' : 'var(--border)', background: 'var(--bg-card)' }}>
+            <div className="flex items-center justify-between text-[12px]">
+              <span style={{ color: 'var(--text-secondary)' }}>Aplicado en este cobro</span>
+              <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>{formatCurrency(appliedAmount)}</strong>
+            </div>
+            <div className="mt-1 flex items-center justify-between text-[12px]">
+              <span style={{ color: 'var(--text-secondary)' }}>Saldo después del cobro</span>
+              <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>{formatCurrency(Math.max(0, balanceDue - appliedAmount))}</strong>
+            </div>
+          </div>
+
+          {paymentFormError && <p className="text-[11px]" role="alert" style={{ color: 'var(--error)' }}>{paymentFormError}</p>}
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="ghost" onClick={() => setPaymentOpen(false)}>Cancelar</Button>
+            <Button
+              variant="primary"
+              onClick={() => { void submitPayment(); }}
+              loading={isSettlingPayment}
+              disabled={isSettlingPayment || !cashSessionOpen || paymentDrafts.length === 0 || appliedAmount <= 0 || appliedAmount > balanceDue}
+            >
+              Registrar pago
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Discount Modal */}
       {discountOpen && (
@@ -419,10 +723,10 @@ function OrderPanel({ accounts, activeAccountId, onSelectAccount, items, guests,
 }
 
 export default function POSScreen() {
-  const { can, actor } = useAuth();
+  const { can, actor, session } = useAuth();
   const { menuItems, categories, backendMessage, usingFallbackData } = useMenu();
   const { settings } = useOperationalSettings();
-  const { tables, activeOrders, selectedTable, activeOrder, visibleAccounts, selectedAccountId, selectTable, selectAccount, isSyncing, backendMessage: operationsBackendMessage, addItemToActiveOrder, addItemToTableOrder, createNewAccountForActiveOrder, applyDiscountToActiveOrder, settleActiveOrderPayment, changeActiveOrderItemQuantity, removeItemFromActiveOrder, setActiveOrderGuests, closeTableOrder } = useOperations();
+  const { tables, activeOrders, selectedTable, activeOrder, visibleAccounts, selectedAccountId, selectTable, selectAccount, isSyncing, backendMessage: operationsBackendMessage, addItemToActiveOrder, addItemToTableOrder, createNewAccountForActiveOrder, applyDiscountToActiveOrder, settleActiveOrderPayment, sendActiveOrderToKitchen, changeActiveOrderItemQuantity, removeItemFromActiveOrder, setActiveOrderGuests, closeTableOrder } = useOperations();
   const [activeTab, setActiveTab] = useState('Menú 01');
   const [activeCategory, setActiveCategory] = useState<Category>(categories[0]?.id ?? '');
   const [search, setSearch] = useState('');
@@ -432,7 +736,20 @@ export default function POSScreen() {
   const [isCreatingAccount, setIsCreatingAccount] = useState(false);
   const [isApplyingDiscount, setIsApplyingDiscount] = useState(false);
   const [isSettlingPayment, setIsSettlingPayment] = useState(false);
-  const [desktopSection, setDesktopSection] = useState<'menu' | 'billing'>('menu');
+  const [isSendingToKitchen, setIsSendingToKitchen] = useState(false);
+  const [desktopSection, setDesktopSection] = useState<'menu' | 'billing'>(() => actor === 'cajero' ? 'billing' : 'menu');
+  const [tableFilter, setTableFilter] = useState('all');
+  const [adminOrderSearch, setAdminOrderSearch] = useState('');
+  const [cashSession, setCashSession] = useState<CashSession | null>(null);
+  const [cashSessionReady, setCashSessionReady] = useState(false);
+  const [cashSessionRefreshKey, setCashSessionRefreshKey] = useState(0);
+  const [cashSessionError, setCashSessionError] = useState('');
+  const [cashSessionNotice, setCashSessionNotice] = useState('');
+  const [openingAmount, setOpeningAmount] = useState('0');
+  const [countedAmount, setCountedAmount] = useState('');
+  const [isOpeningCash, setIsOpeningCash] = useState(false);
+  const [isClosingCash, setIsClosingCash] = useState(false);
+  const [closeCashModalOpen, setCloseCashModalOpen] = useState(false);
 
   useEffect(() => {
     if (!categories.some((category) => category.id === activeCategory)) {
@@ -464,6 +781,103 @@ export default function POSScreen() {
   const canCloseCurrentOrder = can('order.close') && Boolean(activeOrder && selectedTable);
   const isServiceRole = actor === 'mesero';
   const canUseVoiceSearch = isVoiceSearchSupported();
+  const terminalId = getTerminalId();
+
+  useEffect(() => {
+    setDesktopSection(actor === 'cajero' ? 'billing' : 'menu');
+  }, [actor]);
+
+  useEffect(() => {
+    if (!canSettlePayment || !session) {
+      setCashSession(null);
+      setCashSessionReady(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const refreshCashSession = async () => {
+      try {
+        const response = await fetchCurrentCashSession();
+        if (!cancelled) {
+          setCashSession(response.cashSession);
+          setCashSessionError('');
+          setCashSessionReady(true);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setCashSession(null);
+          setCashSessionError(error instanceof Error ? error.message : 'No se pudo consultar la caja principal.');
+          setCashSessionReady(true);
+        }
+      }
+    };
+
+    void refreshCashSession();
+    const source = subscribeToOperationsEvents((event) => {
+      if (event.scopes?.includes('billing')) {
+        void refreshCashSession();
+      }
+    }, { client: 'pos-main', actor, terminalId });
+    source.onerror = () => source.close();
+
+    return () => {
+      cancelled = true;
+      source.close();
+    };
+  }, [actor, canSettlePayment, session?.id, terminalId, cashSessionRefreshKey]);
+
+  useEffect(() => {
+    if (cashSession?.status === 'open') {
+      setCountedAmount(String(cashSession.expectedAmountCop));
+    }
+  }, [cashSession?.id]);
+
+  const handleOpenCashSession = async () => {
+    const amount = Number(openingAmount);
+    if (!openingAmount.trim() || !Number.isSafeInteger(amount) || amount < 0) {
+      setCashSessionError('El saldo de apertura debe ser un valor entero no negativo en COP.');
+      return;
+    }
+
+    setIsOpeningCash(true);
+    setCashSessionError('');
+    setCashSessionNotice('');
+    try {
+      const response = await openCashSession(amount);
+      setCashSession(response.cashSession);
+    } catch (error) {
+      setCashSessionError(error instanceof Error ? error.message : 'No se pudo abrir la caja principal.');
+    } finally {
+      setIsOpeningCash(false);
+    }
+  };
+
+  const handleCloseCashSession = async () => {
+    if (!cashSession) {
+      return;
+    }
+    const amount = Number(countedAmount);
+    if (!countedAmount.trim() || !Number.isSafeInteger(amount) || amount < 0) {
+      setCashSessionError('El efectivo contado debe ser un valor entero no negativo en COP.');
+      return;
+    }
+
+    setIsClosingCash(true);
+    setCashSessionError('');
+    try {
+      const response = await closeCashSession(cashSession.id, amount);
+      const closedSession = response.cashSession;
+      setCashSession(null);
+      setCloseCashModalOpen(false);
+      setCashSessionNotice(closedSession
+        ? `Caja cerrada. Diferencia del arqueo: ${formatCurrency(closedSession.differenceAmountCop ?? 0)}.`
+        : response.message ?? 'Caja cerrada correctamente.');
+    } catch (error) {
+      setCashSessionError(error instanceof Error ? error.message : 'No se pudo cerrar la caja principal.');
+    } finally {
+      setIsClosingCash(false);
+    }
+  };
 
   const handleVoiceSearch = () => {
     if (isListeningSearch) {
@@ -537,25 +951,37 @@ export default function POSScreen() {
     }
   };
 
-  const handleSettlePayment = async () => {
+  const handleSettlePayment = async (tenders: PaymentTender[]) => {
     if (!activeOrder || activeOrder.status !== 'served') {
-      return;
+      return false;
     }
 
     setIsSettlingPayment(true);
     try {
       const orderSnapshot = activeOrder;
-      const result = await settleActiveOrderPayment();
-      if (result.ok) {
+      const result = await settleActiveOrderPayment(tenders);
+      if (result.ok && result.order?.billingStatus === 'paid') {
         printReceipt(result.order ?? orderSnapshot, settings, selectedTable);
       }
+      return result.ok;
     } finally {
       setIsSettlingPayment(false);
     }
   };
 
+  const handleSendOrderToKitchen = async (orderId: string) => {
+    setIsSendingToKitchen(true);
+    try {
+      await sendActiveOrderToKitchen(orderId);
+    } finally {
+      setIsSendingToKitchen(false);
+    }
+  };
+
   const operationalStatusLabel = activeOrder?.status === 'served'
     ? 'Entregado en mesa'
+    : activeOrder?.status === 'picked_up'
+      ? 'Retirado de cocina'
     : activeOrder?.status === 'ready'
       ? 'Listo para entregar'
       : activeOrder?.status === 'preparing'
@@ -564,19 +990,47 @@ export default function POSScreen() {
 
   const billingStatusLabel = activeOrder?.billingStatus === 'paid'
     ? 'Pagado'
+    : activeOrder?.billingStatus === 'partially_paid'
+      ? `Abonado · saldo ${formatCurrency(activeOrder.balanceDue)}`
     : activeOrder?.billingStatus === 'payable'
       ? 'Por cobrar'
       : 'En consumo';
-  const isSettlementEnabled = activeOrder?.status === 'served' && activeOrder?.billingStatus === 'payable';
+  const isSettlementEnabled = activeOrder?.status === 'served' && ['payable', 'partially_paid'].includes(activeOrder.billingStatus);
   const ordersOpen = useMemo(() => activeOrders.filter((order) => order.status === 'open'), [activeOrders]);
   const ordersPreparing = useMemo(() => activeOrders.filter((order) => order.status === 'preparing'), [activeOrders]);
   const ordersReady = useMemo(() => activeOrders.filter((order) => order.status === 'ready'), [activeOrders]);
-  const ordersPayable = useMemo(() => activeOrders.filter((order) => order.status === 'served' && order.billingStatus === 'payable'), [activeOrders]);
-  const pendingOperationalOrders = useMemo(() => (
+  const ordersPickedUp = useMemo(() => activeOrders.filter((order) => order.status === 'picked_up'), [activeOrders]);
+  const ordersPayable = useMemo(() => activeOrders.filter((order) => order.status === 'served' && ['payable', 'partially_paid'].includes(order.billingStatus)), [activeOrders]);
+  const operationalOrders = useMemo(() => (
     activeOrders
-      .filter((order) => ['open', 'preparing', 'ready'].includes(order.status) || (order.status === 'served' && order.billingStatus === 'payable'))
+      .filter((order) => ['open', 'preparing', 'ready', 'picked_up'].includes(order.status)
+        || (order.status === 'served' && ['payable', 'partially_paid'].includes(order.billingStatus)))
       .sort((a, b) => new Date(a.openedAt).getTime() - new Date(b.openedAt).getTime())
   ), [activeOrders]);
+  const pendingOperationalOrders = useMemo(() => (
+    operationalOrders.filter((order) => tableFilter === 'all' || order.tableId === tableFilter)
+  ), [operationalOrders, tableFilter]);
+  const adminOrderSummaryOrders = useMemo(() => {
+    const query = adminOrderSearch.trim().toLocaleLowerCase();
+    if (!query) {
+      return operationalOrders;
+    }
+
+    return operationalOrders.filter((order) => {
+      const table = tables.find((candidate) => candidate.id === order.tableId);
+      const { label: statusLabel } = getOrderQueuePresentation(order);
+      const searchableText = [
+        String(order.number),
+        order.accountLabel,
+        order.waiter,
+        table?.name,
+        order.tableNumber ? `mesa ${String(order.tableNumber).padStart(2, '0')}` : 'servicio general',
+        statusLabel,
+      ].filter(Boolean).join(' ').toLocaleLowerCase();
+
+      return searchableText.includes(query);
+    });
+  }, [adminOrderSearch, operationalOrders, tables]);
 
   const focusOrderInBilling = (order: PosOrder) => {
     if (!order.tableId) {
@@ -588,7 +1042,21 @@ export default function POSScreen() {
     selectAccount(order.id);
   };
 
+  const focusOrderSummary = (order: PosOrder) => {
+    if (!order.tableId) {
+      return;
+    }
+
+    selectTable(order.tableId);
+    selectAccount(order.id);
+  };
+
   const showDesktopBillingModule = desktopSection === 'billing';
+  const cashSessionOpen = cashSessionReady && cashSession?.status === 'open';
+  const refreshCashSession = () => {
+    setCashSessionReady(false);
+    setCashSessionRefreshKey((key) => key + 1);
+  };
 
   const vatLabel = `IVA, ${Math.round((activeOrder?.vatRate ?? settings.vatRate) * 100)}%`;
   const servingLabel = `Servicio, ${Math.round((activeOrder?.servingFeeRate ?? settings.servingFeeRate) * 100)}%`;
@@ -724,16 +1192,91 @@ export default function POSScreen() {
         {/* Product grid */}
         <div className="app-scroll flex-1 px-5 py-4">
           {showDesktopBillingModule ? (
-            <div className="hidden xl:block">
+            <>
+              <div className="space-y-3 xl:hidden">
+                <div>
+                  <h3 className="text-[15px] font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>Pedidos en seguimiento</h3>
+                  <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>Selecciona un pedido para revisar su cuenta y estado.</p>
+                </div>
+                <label className="flex max-w-xs flex-col gap-1 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Filtrar por mesa
+                  <select
+                    value={tableFilter}
+                    onChange={(event) => setTableFilter(event.target.value)}
+                    className="min-h-[40px] rounded-[10px] border px-3 text-[12px] outline-none"
+                    style={{ color: 'var(--text-primary)', background: 'var(--bg-card)', borderColor: 'var(--border)' }}
+                  >
+                    <option value="all">Todas las mesas</option>
+                    {tables.map((table) => (
+                      <option key={table.id} value={table.id}>{table.name ?? `Mesa ${String(table.number).padStart(2, '0')}`}</option>
+                    ))}
+                  </select>
+                </label>
+                {pendingOperationalOrders.length === 0 ? (
+                  <div className="rounded-[12px] border px-3 py-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+                    <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>No hay pedidos pendientes por cambio de estado.</p>
+                  </div>
+                ) : (
+                  <div className="max-h-[320px] space-y-2 overflow-y-auto pr-1">
+                    {pendingOperationalOrders.map((order) => {
+                      const { label: statusLabel, variant } = getOrderQueuePresentation(order);
+                      const table = tables.find((candidate) => candidate.id === order.tableId);
+                      const tableLabel = order.tableNumber
+                        ? `Mesa ${String(order.tableNumber).padStart(2, '0')}`
+                        : table?.name ?? 'Servicio general';
+
+                      return (
+                        <button
+                          key={order.id}
+                          onClick={() => focusOrderInBilling(order)}
+                          className="w-full rounded-[12px] border px-3 py-2.5 text-left transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
+                          disabled={!order.tableId}
+                          title={!order.tableId ? 'Este pedido no está asociado a una mesa' : undefined}
+                          style={{
+                            background: activeOrder?.id === order.id ? 'var(--accent-subtle)' : 'var(--bg-card)',
+                            borderColor: activeOrder?.id === order.id ? 'var(--accent)' : 'var(--border)',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                Pedido #{order.number} · {tableLabel}
+                              </p>
+                              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>{order.waiter}</p>
+                            </div>
+                            <Badge variant={variant} size="sm">{statusLabel}</Badge>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <div className="hidden xl:block">
               <div className="mb-4 rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>Control de estados en caja</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Badge variant={ordersOpen.length > 0 ? 'warning' : 'muted'}>Abiertos {ordersOpen.length}</Badge>
                   <Badge variant={ordersPreparing.length > 0 ? 'info' : 'muted'}>Preparando {ordersPreparing.length}</Badge>
                   <Badge variant={ordersReady.length > 0 ? 'success' : 'muted'}>Listos {ordersReady.length}</Badge>
+                  <Badge variant={ordersPickedUp.length > 0 ? 'info' : 'muted'}>Retirados {ordersPickedUp.length}</Badge>
                   <Badge variant={ordersPayable.length > 0 ? 'accent' : 'muted'}>Por cobrar {ordersPayable.length}</Badge>
                 </div>
                 <p className="mt-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>Selecciona un pedido pendiente para abrirlo directamente en facturación.</p>
+                <label className="mt-3 flex max-w-xs flex-col gap-1 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Filtrar por mesa
+                  <select
+                    value={tableFilter}
+                    onChange={(event) => setTableFilter(event.target.value)}
+                    className="min-h-[40px] rounded-[10px] border px-3 text-[12px] outline-none"
+                    style={{ color: 'var(--text-primary)', background: 'var(--bg-card)', borderColor: 'var(--border)' }}
+                  >
+                    <option value="all">Todas las mesas</option>
+                    {tables.map((table) => (
+                      <option key={table.id} value={table.id}>{table.name ?? `Mesa ${String(table.number).padStart(2, '0')}`}</option>
+                    ))}
+                  </select>
+                </label>
                 {pendingOperationalOrders.length === 0 ? (
                   <div className="mt-3 rounded-[12px] border px-3 py-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
                     <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>No hay pedidos pendientes por cambio de estado.</p>
@@ -741,21 +1284,7 @@ export default function POSScreen() {
                 ) : (
                   <div className="mt-3 max-h-[220px] space-y-2 overflow-y-auto pr-1">
                     {pendingOperationalOrders.map((order) => {
-                      const statusLabel = order.status === 'open'
-                        ? 'Abierto'
-                        : order.status === 'preparing'
-                          ? 'Preparando'
-                          : order.status === 'ready'
-                            ? 'Listo'
-                            : 'Por cobrar';
-
-                      const badgeVariant = order.status === 'open'
-                        ? 'warning'
-                        : order.status === 'preparing'
-                          ? 'info'
-                          : order.status === 'ready'
-                            ? 'success'
-                            : 'accent';
+                      const { label: statusLabel, variant } = getOrderQueuePresentation(order);
 
                       return (
                         <button
@@ -774,7 +1303,7 @@ export default function POSScreen() {
                               </p>
                               <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>{order.waiter}</p>
                             </div>
-                            <Badge variant={badgeVariant} size="sm">{statusLabel}</Badge>
+                            <Badge variant={variant} size="sm">{statusLabel}</Badge>
                           </div>
                         </button>
                       );
@@ -820,17 +1349,112 @@ export default function POSScreen() {
                 isApplyingDiscount={isApplyingDiscount}
                 onSettlePayment={handleSettlePayment}
                 isSettlingPayment={isSettlingPayment}
+                onSendToKitchen={() => { if (activeOrder) void handleSendOrderToKitchen(activeOrder.id); }}
+                isSendingToKitchen={isSendingToKitchen}
+                cashSession={cashSession}
+                cashSessionReady={cashSessionReady}
+                cashSessionError={cashSessionError}
+                cashSessionNotice={cashSessionNotice}
+                openingAmount={openingAmount}
+                onOpeningAmountChange={setOpeningAmount}
+                onOpenCashSession={() => { void handleOpenCashSession(); }}
+                isOpeningCash={isOpeningCash}
+                onRequestCloseCashSession={() => setCloseCashModalOpen(true)}
+                onRefreshCashSession={refreshCashSession}
                 canEditOrder={canEditOrder}
                 canApplyDiscount={canApplyDiscount && !isServiceRole}
                 canSplitAccount={canSplitAccount && !isServiceRole}
                 canSettlePayment={canSettlePayment && !isServiceRole}
                 operationalStatusLabel={operationalStatusLabel}
                 isSettlementEnabled={Boolean(isSettlementEnabled)}
+                balanceDue={activeOrder?.balanceDue ?? activeOrder?.total ?? 0}
+                cashSessionOpen={Boolean(cashSessionOpen)}
+                kitchenSentAt={activeOrder?.kitchenSentAt}
+                hasItems={Boolean(activeOrder?.items.length)}
                 layout="billing"
               />
-            </div>
+              </div>
+            </>
           ) : (
             <>
+              {actor === 'administrador' && (
+                <section aria-labelledby="admin-order-summary-title" className="mb-5 rounded-[16px] border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-surface)' }}>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 id="admin-order-summary-title" className="text-[13px] font-bold" style={{ color: 'var(--text-primary)' }}>Seguimiento de pedidos</h3>
+                      <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {operationalOrders.length} {operationalOrders.length === 1 ? 'pedido activo' : 'pedidos activos'} · selecciona uno para ver su cuenta
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Badge variant={ordersOpen.length > 0 ? 'warning' : 'muted'} size="sm">Abiertos {ordersOpen.length}</Badge>
+                      <Badge variant={ordersPreparing.length > 0 ? 'info' : 'muted'} size="sm">Preparando {ordersPreparing.length}</Badge>
+                      <Badge variant={ordersReady.length > 0 ? 'success' : 'muted'} size="sm">Listos {ordersReady.length}</Badge>
+                      <Badge variant={ordersPickedUp.length > 0 ? 'info' : 'muted'} size="sm">Retirados {ordersPickedUp.length}</Badge>
+                      <Badge variant={ordersPayable.length > 0 ? 'accent' : 'muted'} size="sm">Por cobrar {ordersPayable.length}</Badge>
+                    </div>
+                  </div>
+                  <label htmlFor="admin-order-summary-search" className="sr-only">Buscar pedido por número, mesa, mesero o estado</label>
+                  <div className="mt-3 flex min-h-[40px] items-center gap-2 rounded-[12px] border px-3" style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}>
+                    <IconSearch size={14} style={{ color: 'var(--text-muted)' }} />
+                    <input
+                      id="admin-order-summary-search"
+                      type="search"
+                      className="min-w-0 flex-1 bg-transparent text-[12px] outline-none"
+                      placeholder="Buscar por pedido, mesa, mesero o estado"
+                      value={adminOrderSearch}
+                      onChange={(event) => setAdminOrderSearch(event.target.value)}
+                      style={{ color: 'var(--text-primary)' }}
+                    />
+                    {adminOrderSearch && (
+                      <button type="button" onClick={() => setAdminOrderSearch('')} className="flex h-8 w-8 items-center justify-center rounded-[10px]" style={{ color: 'var(--text-muted)' }} title="Limpiar búsqueda">
+                        <IconX size={14} />
+                      </button>
+                    )}
+                  </div>
+                  {adminOrderSummaryOrders.length === 0 ? (
+                    <p className="mt-3 rounded-[12px] border px-3 py-3 text-[12px]" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)', color: 'var(--text-secondary)' }}>
+                      {operationalOrders.length === 0 ? 'No hay pedidos activos en este momento.' : 'No hay pedidos que coincidan con la búsqueda.'}
+                    </p>
+                  ) : (
+                    <div className="mt-3 max-h-[220px] space-y-2 overflow-y-auto pr-1" aria-live="polite">
+                      {adminOrderSummaryOrders.map((order) => {
+                        const { label: statusLabel, variant } = getOrderQueuePresentation(order);
+                        const table = tables.find((candidate) => candidate.id === order.tableId);
+                        const tableLabel = order.tableNumber
+                          ? `Mesa ${String(order.tableNumber).padStart(2, '0')}`
+                          : table?.name ?? 'Servicio general';
+
+                        return (
+                          <button
+                            key={order.id}
+                            type="button"
+                            onClick={() => focusOrderSummary(order)}
+                            disabled={!order.tableId}
+                            title={!order.tableId ? 'Este pedido no está asociado a una mesa' : undefined}
+                            aria-label={`Pedido ${order.number}, ${tableLabel}, ${statusLabel}${order.waiter ? `, mesero ${order.waiter}` : ''}`}
+                            className="w-full rounded-[12px] border px-3 py-2.5 text-left transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
+                            style={{
+                              background: activeOrder?.id === order.id ? 'var(--accent-subtle)' : 'var(--bg-card)',
+                              borderColor: activeOrder?.id === order.id ? 'var(--accent)' : 'var(--border)',
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <div>
+                                <p className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                  Pedido #{order.number} · {tableLabel}
+                                </p>
+                                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>{order.waiter}</p>
+                              </div>
+                              <Badge variant={variant} size="sm">{statusLabel}</Badge>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
               <h3 className="text-[15px] font-bold mb-3 capitalize" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-primary)' }}>
                 {search.trim() ? 'Resultados de búsqueda' : categories.find(c => c.id === activeCategory)?.label}
               </h3>
@@ -883,12 +1507,28 @@ export default function POSScreen() {
           isApplyingDiscount={isApplyingDiscount}
           onSettlePayment={handleSettlePayment}
           isSettlingPayment={isSettlingPayment}
+          onSendToKitchen={() => { if (activeOrder) void handleSendOrderToKitchen(activeOrder.id); }}
+          isSendingToKitchen={isSendingToKitchen}
+          cashSession={cashSession}
+          cashSessionReady={cashSessionReady}
+          cashSessionError={cashSessionError}
+          cashSessionNotice={cashSessionNotice}
+          openingAmount={openingAmount}
+          onOpeningAmountChange={setOpeningAmount}
+          onOpenCashSession={() => { void handleOpenCashSession(); }}
+          isOpeningCash={isOpeningCash}
+          onRequestCloseCashSession={() => setCloseCashModalOpen(true)}
+          onRefreshCashSession={refreshCashSession}
           canEditOrder={canEditOrder}
           canApplyDiscount={canApplyDiscount && !isServiceRole}
           canSplitAccount={canSplitAccount && !isServiceRole}
           canSettlePayment={canSettlePayment && !isServiceRole}
           operationalStatusLabel={operationalStatusLabel}
           isSettlementEnabled={Boolean(isSettlementEnabled)}
+          balanceDue={activeOrder?.balanceDue ?? activeOrder?.total ?? 0}
+          cashSessionOpen={Boolean(cashSessionOpen)}
+          kitchenSentAt={activeOrder?.kitchenSentAt}
+          hasItems={Boolean(activeOrder?.items.length)}
         />
       </div>
 
@@ -938,6 +1578,32 @@ export default function POSScreen() {
           <div className="flex justify-end">
             <Button variant="ghost" onClick={() => setPendingItem(null)} style={{ borderColor: 'var(--border)', border: '1px solid' }}>
               Cancelar
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={closeCashModalOpen} onClose={() => setCloseCashModalOpen(false)} title="Cerrar caja principal" width={440}>
+        <div className="space-y-4 p-5">
+          <div className="rounded-[12px] border px-3 py-3" style={{ borderColor: 'var(--border)', background: 'var(--bg-card)' }}>
+            <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>Efectivo esperado</p>
+            <p className="mt-1 text-[18px] font-bold" style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>
+              {formatCurrency(cashSession?.expectedAmountCop ?? 0)}
+            </p>
+          </div>
+          <Input
+            label="Efectivo contado (COP)"
+            type="number"
+            min="0"
+            step="1"
+            value={countedAmount}
+            onChange={(event) => setCountedAmount(event.target.value)}
+          />
+          {cashSessionError && <p className="text-[11px]" role="alert" style={{ color: 'var(--error)' }}>{cashSessionError}</p>}
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="ghost" onClick={() => setCloseCashModalOpen(false)}>Cancelar</Button>
+            <Button variant="primary" loading={isClosingCash} disabled={isClosingCash || !cashSession} onClick={() => { void handleCloseCashSession(); }}>
+              Confirmar cierre
             </Button>
           </div>
         </div>
