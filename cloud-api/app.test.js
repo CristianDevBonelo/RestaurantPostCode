@@ -41,6 +41,14 @@ test("readiness endpoint confirms MariaDB connectivity", async () => {
   );
 });
 
+test("readiness endpoint reports not ready before MariaDB is configured", async () => {
+  await withServer(null, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/ready`);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { status: "not_ready" });
+  });
+});
+
 test("readiness endpoint returns a generic unavailable response on database failure", async () => {
   await withServer(
     { query: async () => { throw new Error("private database detail"); } },

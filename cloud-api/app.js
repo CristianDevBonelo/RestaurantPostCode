@@ -10,6 +10,10 @@ export function createApp(database) {
   });
 
   app.get("/api/ready", async (_request, response) => {
+    if (!database) {
+      return response.status(503).json({ status: "not_ready" });
+    }
+
     try {
       await database.query("SELECT 1");
       response.json({ status: "ready", database: "connected" });

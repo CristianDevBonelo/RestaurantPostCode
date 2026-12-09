@@ -115,9 +115,9 @@ El plan compartido reportado ofrece MariaDB y HTTPS, pero el backend de este rep
 
 ### API cloud Node.js: prueba inicial
 
-El servicio aislado `cloud-api/` es el punto de partida para crear la App Node.js de Hostinger. Expone `GET /api/health` para liveness y `GET /api/ready` para probar una consulta a MariaDB; no recibe ni sincroniza datos POS.
+El servicio aislado `cloud-api/` es el punto de partida para crear la App Node.js de Hostinger. Puede desplegarse antes de crear MariaDB: `GET /api/health` confirma liveness y `GET /api/ready` devuelve HTTP 503 hasta que exista una conexion configurada. No recibe ni sincroniza datos POS.
 
-Para ejecutarlo localmente, configura `PORT`, `DB_HOST`, `DB_PORT` (opcional, predeterminado `3306`), `DB_NAME`, `DB_USER`, `DB_PASSWORD` y, si el proveedor exige TLS para MariaDB, `DB_SSL=true`. No guardes credenciales en el repositorio ni en la APK. En hPanel se debe elegir `cloud-api/` como raiz de la app, usar `npm install` y `npm start`, asignar esas variables en la configuracion protegida de la app y comprobar `/api/health` y `/api/ready` bajo HTTPS.
+Para ejecutarlo localmente, configura `PORT` (opcional, predeterminado `3000`). Cuando MariaDB este creada, agrega `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_PORT` (opcional, predeterminado `3306`) y, si el proveedor exige TLS, `DB_SSL=true`. No guardes credenciales en el repositorio ni en la APK. En hPanel se debe elegir `cloud-api/` como raiz de la app, usar `npm install` y `npm start`, y cargar las variables de DB mediante la configuracion protegida de la app.
 
 Esta primera version solo valida runtime y conectividad. Antes de enlazar la APK hacen falta autenticacion y revocacion de dispositivos, aislamiento por tenant, migraciones MariaDB, contrato de eventos, bandeja Inbox/ACK idempotente y la outbox transaccional del nodo local. No usarla con datos de ventas ni presentarla como sincronizacion ya operativa.
 
