@@ -1,6 +1,6 @@
 # Fase 3 - Modelo de datos y diccionario
 
-Estado: propuesta para revisión. Describe el modelo objetivo y la secuencia de migración; no crea ni modifica bases de datos.
+Estado: el modelo objetivo sigue pendiente de revisión; `cloud-api/schema.mysql.sql` contiene un baseline inicial importable para MariaDB 10.5+. No se ha aplicado en Hostinger ni está conectado a endpoints de sincronización.
 
 ## 1. Objetivos e invariantes
 

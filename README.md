@@ -111,9 +111,11 @@ Se puede publicar una **vista previa estatica** del frontend, pero algunas panta
 3. Configura la reescritura de rutas de una SPA para que las rutas de la aplicacion vuelvan a `index.html`.
 4. No ingreses ventas reales ni expongas la API local a Internet para esta vista previa.
 
-El plan compartido reportado ofrece MariaDB y HTTPS, pero el backend de este repositorio es Node/Express con SQLite local. MariaDB no es un reemplazo directo para esa base, y el navegador o la APK no deben conectarse directamente a MariaDB. Para una prueba funcional remota hace falta una API HTTPS autenticada y desplegable en el plan (por ejemplo, validar una API PHP para MariaDB o confirmar que el plan permite ejecutar una aplicacion Node persistente). Tambien hacen falta aislamiento de clientes, permisos, respaldos, auditoria y una configuracion segura de origenes.
+El plan compartido reportado ofrece MariaDB y HTTPS, mientras que el backend operativo sigue usando SQLite local. La captura de hPanel permitió iniciar una API cloud Node.js separada, pero por ahora solo tiene endpoints de salud: aún no autentica dispositivos ni procesa sincronizaciones. MariaDB no reemplaza la SQLite local, y el navegador o la APK no deben conectarse directamente a ella. Antes de datos reales hacen falta aislamiento de clientes, permisos, respaldos, auditoría y configuración segura.
 
 ### API cloud Node.js: prueba inicial
+
+El esquema MariaDB inicial está en [schema.mysql.sql](cloud-api/schema.mysql.sql). Importalo una vez en la base Hostinger vacía y seleccionada desde phpMyAdmin. El archivo crea tablas, no la base ni usuarios, y no incluye datos/secretos de clientes. Prepara tenancy, dispositivos, sync y snapshots POS; la API actual aún no usa esas tablas ni sincroniza operaciones. `CREATE TABLE IF NOT EXISTS` no sustituye futuras migraciones versionadas.
 
 El servicio aislado `cloud-api/` es el punto de partida para crear la App Node.js de Hostinger. Puede desplegarse antes de crear MariaDB: `GET /api/health` confirma liveness y `GET /api/ready` devuelve HTTP 503 hasta que exista una conexion configurada. No recibe ni sincroniza datos POS.
 
