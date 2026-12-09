@@ -4,7 +4,8 @@ applyTo: "src/**/*.{ts,tsx},server/**/*.{js,mjs,cjs},docs/**/*.md"
 ---
 # POS Funcional Offline First
 
-- La Raspberry o PC principal es el centro operativo local del sistema. Todo estado funcional debe persistirse primero en la base local SQLite.
+- El objetivo aprobado es que una de las instalaciones Android licenciadas sea el nodo principal local y autoridad de escritura SQLite; las otras instalaciones se conectan por la LAN. El servidor actual sigue ejecutandose como proceso Node/Express separado: no asumir que ya existe un servidor dentro de la APK.
+- Todo estado funcional debe persistirse primero en la SQLite del nodo local autoritativo. Ningun cliente secundario confirma escrituras en una base aislada.
 - El sistema debe ser offline-first. Si falla la red o un cliente secundario, el nodo principal local debe seguir operando.
 - El pedido es la entidad central del dominio. Mesas, cocina, caja, tablet y reportes leen o actualizan pedidos; no deben inventar estados paralelos fuera del backend local.
 - Debe existir separacion entre estado operativo de cocina y estado de cobro. Cocina mueve el pedido entre abierto, en preparacion, listo y entregado. Caja define si el pedido esta en progreso, por cobrar o pagado/cerrado.

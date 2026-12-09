@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "api": "node ./server/index.js",
+    "start": "node ./cloud-api/index.js",
+    "start:cloud": "node ./cloud-api/index.js",
+    "test:cloud": "node --test ./cloud-api/app.test.js",
     "db:migrate:dry-run": "node ./server/database/migrate-cli.js",
     "test:db": "node --test ./server/database/migrations.test.js",
     "control": "node ./server/control-panel.js",
@@ -27,6 +30,7 @@
     "better-sqlite3": "^13.0.3",
     "cors": "^2.8.6",
     "express": "^5.2.1",
+    "mysql2": "^3.26.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-hot-toast": "^2.6.0",

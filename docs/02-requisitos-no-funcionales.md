@@ -32,7 +32,7 @@ Estado: borrador para revisión. Los objetivos numéricos deberán probarse en e
 
 ## Hosting cloud
 
-- **RNF-020:** Hostinger reportado: plan Unlimited Web Hosting, MariaDB 10.5 y HTTPS activo. No hay DB creada, no se identificó Node ni una app/proceso Node; se reportan límites de 120 procesos y 60 procesos de entrada.
+- **RNF-020:** Hostinger reportado: plan Unlimited Web Hosting, MariaDB 10.5 y HTTPS activo. Una captura de hPanel muestra la opción para crear una App web Node.js; falta verificar que el servicio desplegado conecte a MariaDB y confirmar límites efectivos del plan. No hay DB cloud de aplicación confirmada; se reportaron límites de 120 procesos y 60 procesos de entrada.
 - **RNF-021:** Antes del despliegue se comprobarán runtime compatible, duración de procesos, tareas programadas/worker, límites de conexiones, backups, certificados, firewall y política de rotación de secretos.
 - **RNF-022:** Solo la API cloud accede a MariaDB. Las credenciales de DB residen en configuración protegida del servidor y no se distribuyen en las apps.
 - **RNF-023:** El entorno debe soportar separación de desarrollo/pruebas/producción y migraciones de MariaDB sin afectar ventas locales.

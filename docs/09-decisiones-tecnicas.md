@@ -26,9 +26,9 @@ Estado: registro de decisiones aprobadas y pendientes para revisión del propiet
 
 ## ADR-004 - Una API cloud y MariaDB en Hostinger
 
-- **Estado:** Propuesta aceptada para validación técnica.
-- **Datos disponibles:** plan Unlimited Web Hosting, MariaDB 10.5, HTTPS activo; el panel reportado no identifica Node ni muestra un proceso Node configurado. No hay bases de datos creadas.
-- **Decisión propuesta:** mantener Node/Express local. En Hostinger usar una única API REST cloud HTTPS; PHP es el punto de partida más compatible con el hosting compartido reportado. Probar primero endpoint, límites, respaldo, cron/worker y conectividad. Si Hostinger confirma que la aplicación Node puede correr de forma persistente y confiable, comparar el costo de mantener Node cloud frente a PHP antes de escoger.
+- **Estado:** Node.js seleccionado para una prueba de viabilidad; producción pendiente.
+- **Datos disponibles:** plan Unlimited Web Hosting reportado, MariaDB 10.5 y HTTPS activo; la captura de hPanel muestra la opción para crear una App web Node.js. La captura no confirma runtime desplegado, conectividad a MariaDB ni límites del proceso. No hay base cloud de aplicación confirmada.
+- **Decisión:** mantener el backend local Node/Express con SQLite y probar una única API cloud Node.js independiente con MariaDB. El servicio inicial solo comprueba liveness y acceso a DB. Antes de recibir datos se deben validar endpoint HTTPS, runtime, límites, reinicios, respaldos, tareas programadas y conectividad.
 - **No hacer:** implementar dos APIs cloud paralelas con permisos/modelo distintos ni abrir acceso público directo a MariaDB.
 
 ## ADR-005 - Sincronización local-cloud
@@ -130,10 +130,36 @@ Estado: registro de decisiones aprobadas y pendientes para revisión del propiet
 - **Estado:** Aprobada por el usuario.
 - **Decisión:** crear migraciones SQLite versionadas y probarlas sobre copias/fixtures; no aplicar a una base real hasta validar una copia representativa y respaldo restaurable. La migración local puede avanzar ahora. Hostinger y validación contable son puertas previas a producción cloud, no bloquean el desarrollo local.
 
+## ADR-021 - Anfitrión local dentro de una instalación Android
+
+- **Estado:** Objetivo aprobado por el usuario; prueba técnica e implementación pendientes.
+- **Decisión:** una de las cuatro instalaciones Android licenciadas se designa como anfitrión local del restaurante. Ese dispositivo alojará la API operativa y la única SQLite autoritativa; las otras instalaciones se conectarán por Wi-Fi. El anfitrión también cuenta dentro del límite de cuatro plazas.
+- **Comportamiento offline:** perder Internet no detiene la operación mientras anfitrión y LAN sigan disponibles. El anfitrión guarda localmente y sincroniza con Hostinger después. La autoridad local aplica revocaciones a los dispositivos que contacten esa LAN; un dispositivo aislado no recibe una revocación hasta reconectarse o vencer su autorización.
+- **Implementación actual:** el servidor Node/Express aún se ejecuta como proceso separado y no está integrado en la APK. Las tablas SQLite de dispositivo/outbox/inbox son cimientos de esquema, no un servicio Android ni un proceso de sincronización.
+- **Consecuencia:** primero validar un servicio Android persistente, conectividad LAN y almacenamiento en SQLite. El runtime del anfitrión debe elegirse con una prueba de viabilidad; no duplicar lógica financiera ni afirmar soporte productivo antes de probar suspensión y reinicio.
+
+## ADR-022 - Caída del anfitrión y elección de líder
+
+- **Estado:** Aprobada por el usuario para el MVP.
+- **Decisión:** usar un anfitrión fijo/designado, sin elección automática de líder. Si deja de estar disponible, los clientes pueden mostrar datos cacheados y borradores, pero no confirmar escrituras compartidas.
+- **Motivo:** promover otro dispositivo sin replicación y coordinación puede crear dos SQLite escritoras, duplicar ventas o perder cambios.
+- **Alcance:** la promoción automática de un anfitrión de respaldo queda fuera del MVP. Si se requiere en una fase futura, diseñar replicación y protección contra split-brain antes de habilitarla.
+
+## ADR-023 - Runtime del servidor dentro de Android
+
+- **Estado:** Pendiente de prueba comparativa; no se ha seleccionado implementación.
+- **Hechos verificados:** la app usa Node.js 22 en desarrollo y `better-sqlite3` 13 requiere Node `>=22`. La distribución Android revisada de Node.js for Mobile Apps llega a Node 18.20.4. Un runtime compatible con Android no garantiza que el addon SQLite compile ni que las rutas Express sobrevivan a la política de procesos Android.
+- **Opción A:** Node embebido para reutilizar Express; requiere probar runtime >=22, NDK, `better-sqlite3`, Capacitor y servicio de primer plano.
+- **Opción B:** servicio Android nativo y SQLite del sistema; encaja con el ciclo de vida Android, pero requiere portar los contratos/rutas y reglas del backend sin duplicar la lógica financiera.
+- **Decisión de trabajo:** hacer un spike comparativo que solo pruebe salud LAN, persistencia minima y suspensión/reanudación. No migrar ventas reales ni escoger la arquitectura definitiva hasta medir ambas rutas en un dispositivo real.
+- **Referencia de plataforma:** el proyecto tiene `targetSdkVersion` 35; revisar los tipos, permisos y notificación requeridos por los servicios foreground de Android 14+.
+
 ## Validaciones técnicas que siguen pendientes
 
-1. Probar en Hostinger el runtime/API cloud y el mecanismo de ejecución de sincronización antes de crear/aplicar migraciones MariaDB o desplegar.
-2. Validar con contador/asesor local el objetivo de retención financiera de 10 años y probar la purga de backups antes de sincronizar producción.
-3. Implementar y probar recuperación/rotación con enlaces/códigos de un uso, notificaciones, límites de intentos y auditoría.
-4. Probar la migración sobre una copia representativa del restaurante. La base actual contiene datos de arranque y no permite probar cierres/pagos históricos.
-5. Definir el corte de sincronización cloud y payloads finales al implementar la API cloud.
+1. Completar el spike de ADR-023 en un dispositivo Android anfitrión y una APK cliente: runtime, SQLite, LAN, falta de WAN y suspensión/reinicio.
+2. Aprobar la política de caída del anfitrión y confirmar si se requiere elección automática de líder.
+3. Desplegar la prueba Node.js de `cloud-api/` en Hostinger y verificar runtime, HTTPS, MariaDB y límites; implementar autenticación, esquema y sync solo después de comprobar el entorno.
+4. Validar con contador/asesor local el objetivo de retención financiera de 10 años y probar la purga de backups antes de sincronizar producción.
+5. Implementar y probar recuperación/rotación con enlaces/códigos de un uso, notificaciones, límites de intentos y auditoría.
+6. Probar la migración sobre una copia representativa del restaurante. La base actual contiene datos de arranque y no permite probar cierres/pagos históricos.
+7. Definir el corte de sincronización cloud y payloads finales al implementar la API cloud.
